@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "session": {
+    "thinking": "hide",
+    "grouping": "auto"
+  },
+  "mini": {
+    "shell_output": "hide",
+    "turn_summary": "hide"
+  }
+}

@@ -1,0 +1,9 @@
+# nunca versionar segredos nem backups
+*.bak*
+*.removido-*
+auth.json
+service.json
+.env
+.env.*
+node_modules/
+config/opencode.local.json

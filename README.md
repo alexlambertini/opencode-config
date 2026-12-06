@@ -1,0 +1,258 @@
+# opencode-config
+
+Configuração pronta para o [opencode](https://opencode.ai) com **memória por projeto (`memory.md`)**, agentes com papéis separados, skills, comandos prontos e foco em **gastar menos tokens**. O modelo padrão é o **`opencode/big-pickle`** (gratuito).
+
+> Tudo em português do Brasil. Um comando instala o opencode **e** a configuração.
+
+---
+
+## Sumário
+1. [Instalação em 1 minuto](#1-instalação-em-1-minuto)
+2. [Primeiro uso, passo a passo](#2-primeiro-uso-passo-a-passo)
+3. [O que vem no pacote](#3-o-que-vem-no-pacote)
+4. [Memória do projeto (`memory.md`)](#4-memória-do-projeto-memorymd)
+5. [Agentes](#5-agentes)
+6. [Comandos](#6-comandos)
+7. [Skills](#7-skills)
+8. [Fluxo de trabalho recomendado](#8-fluxo-de-trabalho-recomendado)
+9. [Trocar de modelo e adicionar provedores](#9-trocar-de-modelo-e-adicionar-provedores)
+10. [Permissões e segurança](#10-permissões-e-segurança)
+11. [Economia de tokens](#11-economia-de-tokens)
+12. [Personalizar: criar agente, skill e comando](#12-personalizar-criar-agente-skill-e-comando)
+13. [Atualizar, restaurar e desinstalar](#13-atualizar-restaurar-e-desinstalar)
+14. [Solução de problemas](#14-solução-de-problemas)
+15. [Roadmap: painel local](#15-roadmap-painel-local)
+
+---
+
+## 1. Instalação em 1 minuto
+
+Requisitos: Linux ou macOS, `bash`, `curl` e `tar`.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/alexlambertini/opencode-config/main/install.sh | bash
+```
+
+O instalador:
+1. instala o opencode (instalador oficial), se ainda não existir;
+2. **faz backup** da sua config atual em `~/.config/opencode.bak-AAAAMMDD-HHMMSS`;
+3. copia os arquivos deste pacote para `~/.config/opencode/` (não apaga nada seu);
+4. lista os agentes carregados para você conferir.
+
+Opções:
+
+| Opção | Efeito |
+|---|---|
+| `--no-opencode` | só instala a configuração (opencode já instalado) |
+| `--yes` / `-y` | não pergunta nada |
+| `--dry-run` | mostra o que faria, sem alterar nada |
+| `--ref <branch/tag>` | instala de outra versão do repositório |
+
+Exemplo com opções: `curl -fsSL .../install.sh | bash -s -- --yes --no-opencode`
+
+Prefere ver o script antes? `git clone https://github.com/alexlambertini/opencode-config && cd opencode-config && ./install.sh`
+
+## 2. Primeiro uso, passo a passo
+
+```bash
+cd meu-projeto        # entre na pasta do projeto
+opencode              # abre o opencode (agente padrão: build)
+```
+
+1. Digite `/mem-init`: o opencode lê README, manifestos e estrutura e cria o **`memory.md`** com os comandos reais do projeto.
+2. Peça o que quiser. Sempre que você disser *"sempre…"*, *"nunca…"* ou corrigir o agente, ele grava a regra no `memory.md` e avisa: `Gravei em memory.md: …`.
+3. Na próxima sessão ele já lembra: o `memory.md` entra automaticamente no contexto.
+
+Atalhos: `Tab` alterna entre agentes primários (`build` ↔ `plan`); `/models` troca o modelo; `/compact` resume a conversa.
+
+## 3. O que vem no pacote
+
+```
+config/
+├── opencode.json          # modelo padrão, agentes, permissões, comandos, MCP
+├── AGENTS.md              # instruções globais (idioma, regras, economia de tokens)
+├── cli.json               # aparência do terminal
+├── prompts/               # prompts dos agentes build / plan / reviewer
+├── agents/memory.md       # subagente que mantém o memory.md
+├── skills/
+│   ├── memory-md/         # como gravar/consolidar regras
+│   └── economia-tokens/   # boas práticas para gastar menos
+├── command/               # /mem  /mem-init  /mem-limpar
+└── memory-template/       # modelo da pasta .opencode/memory/ (avançado)
+```
+
+## 4. Memória do projeto (`memory.md`)
+
+Fica na **raiz de cada projeto** e é carregado em toda sessão (via `instructions` no `opencode.json`). Cada linha é uma regra **obrigatória**.
+
+```markdown
+# Memory do projeto
+> Regras obrigatorias. Atualizado: 2026-12-06
+## Regras
+- Usar pnpm, nunca npm (lockfile e pnpm).
+- Respostas da API sempre em snake_case.
+## Comandos (build / teste / rodar)
+- Testes: `pnpm test`   · Rodar: `pnpm dev` (porta 3000)
+## Preferencias do usuario
+- Commits em portugues, no imperativo.
+## Armadilhas conhecidas
+- O seed apaga o banco local.
+```
+
+**Quando o agente grava sozinho:** ordem permanente (“sempre/nunca/a partir de agora”), correção sua, abordagem rejeitada, padrão definido (stack, comando, porta, caminho).
+**O que ele nunca grava:** senhas/tokens, estado temporário, detalhes de uma tarefa só, o que já está no código ou no git.
+**Limite:** ~150 linhas. Passou disso? `/mem-limpar`.
+
+> Dica: versione o `memory.md` no git do projeto para o time inteiro compartilhar as regras. Se não quiser, adicione ao `.gitignore`.
+
+**Memória avançada (opcional):** `.opencode/memory/` com `conventions.md` (carregado sempre), `architecture.md`, `known-issues.md`, `decisions/` (ADRs) e `tasks/` (tarefas longas), lidos só quando necessário. Modelo em `config/memory-template/`. O agente cria essa estrutura com `/memoria`.
+
+## 5. Agentes
+
+| Agente | Tipo | Para quê | Limites |
+|---|---|---|---|
+| `build` | primário (padrão) | implementa: lê, edita, cria arquivos, roda testes | pede confirmação em `ssh`, `scp`, `sudo`, `git push`, instalar pacotes; nega `rm -rf` |
+| `plan` | primário | investiga e propõe plano; **não altera nada** | só comandos de leitura |
+| `reviewer` | subagente | revisão independente da mudança | sem edição e sem Bash |
+| `explore` | nativo | busca rápida no código | somente leitura |
+| `memory` | subagente | mantém o `memory.md` barato e rápido | sem Bash |
+
+Chamar um subagente: `@reviewer revise a mudança` ou `@memory consolide o memory.md`.
+
+## 6. Comandos
+
+| Comando | Agente | O que faz |
+|---|---|---|
+| `/mem <regra>` | build | grava a regra no `memory.md` (sem duplicar) |
+| `/mem-init` | build | cria/completa o `memory.md` a partir do projeto real |
+| `/mem-limpar` | memory | consolida: remove duplicadas e obsoletas |
+| `/feature <demanda>` | plan | planeja e **para** pedindo autorização |
+| `/implement` | build | executa o plano aprovado |
+| `/review` | reviewer | revisa a mudança contra as regras do projeto |
+| `/memoria` | build | cria a estrutura avançada `.opencode/memory/` |
+
+## 7. Skills
+
+Skills são instruções carregadas **só quando necessárias** (poupa tokens).
+
+- **`memory-md`**: quando e como gravar regras, formato, consolidação.
+- **`economia-tokens`**: leitura seletiva, buscas filtradas, edições mínimas, respostas curtas.
+
+## 8. Fluxo de trabalho recomendado
+
+```
+/feature <o que quero>   →  plan investiga e propõe (nada é alterado)
+        ↓ você diz "autorizo"
+/implement               →  build executa só o que o plano lista
+        ↓
+/review                  →  reviewer confere cada regra do projeto
+```
+
+Para mudanças pequenas, vá direto no `build`.
+
+## 9. Trocar de modelo e adicionar provedores
+
+- Padrão: `opencode/big-pickle` (gratuito). Ver todos: `opencode models`.
+- Trocar na sessão: `/models`. Trocar para sempre: edite `model` em `~/.config/opencode/opencode.json`.
+- Logar em um provedor (Anthropic, OpenAI…): `opencode auth login`.
+- Servidor próprio (Ollama, vLLM, LM Studio): adicione ao `opencode.json` — **nunca coloque a chave no arquivo**, use variável de ambiente:
+
+```jsonc
+"providers": {
+  "meu-servidor": {
+    "package": "aisdk:@ai-sdk/openai-compatible",
+    "name": "Meu servidor",
+    "settings": { "baseURL": "http://localhost:11434/v1" },
+    "models": { "meu-modelo": { "name": "Meu modelo",
+      "limit": { "context": 32768, "output": 4096 },
+      "capabilities": { "tools": true } } }
+  }
+}
+```
+
+Depois confira com `opencode models`.
+
+## 10. Permissões e segurança
+
+As restrições dos agentes são **permissões reais** do opencode, não só pedidos no prompt.
+- Sempre pedem confirmação: `ssh`, `scp`, `sudo`, `git push`, `pip/npm/apt install`.
+- Sempre negado: `rm -rf *`.
+- `plan`, `reviewer` e `explore` não editam arquivos.
+- Arquivos `.env` pedem confirmação para leitura.
+- Segredos: nunca no `opencode.json`/`memory.md`. O `.gitignore` deste repo bloqueia `auth.json`, `.env` e backups.
+
+Ajuste em `permission` no `opencode.json` (`"allow"`, `"ask"` ou `"deny"`).
+
+## 11. Economia de tokens
+
+Já vem ativado (`AGENTS.md` + skill `economia-tokens`):
+- `grep`/`glob` antes de `read`; leitura só do trecho necessário;
+- saídas de comando filtradas (`head`, `tail`, `grep`);
+- chamadas independentes em paralelo; `edit` mínimo em vez de reescrever arquivo;
+- só roda o teste afetado; respostas curtas;
+- compactação automática (`compaction.auto`);
+- `memory.md` evita você repetir as mesmas instruções toda sessão.
+
+Dicas suas: uma tarefa por sessão, `/compact` quando passar de ~60% do contexto, e use `plan` antes de mudanças grandes.
+
+## 12. Personalizar: criar agente, skill e comando
+
+Todos são arquivos Markdown em `~/.config/opencode/` (ou `.opencode/` dentro de um projeto, só para ele).
+
+**Comando** (`command/deploy.md` → `/deploy`):
+```markdown
+---
+description: Faz deploy de staging
+agent: build
+---
+Rode os testes e depois `./deploy.sh staging`. Mostre só as últimas 20 linhas. Argumentos: $ARGUMENTS
+```
+
+**Agente** (`agents/docs.md` → `@docs`):
+```markdown
+---
+description: Escreve documentação
+mode: subagent
+temperature: 0.2
+permission:
+  bash: deny
+---
+Você escreve documentação clara em português do Brasil. Só edite arquivos .md.
+```
+
+**Skill** (`skills/minha-skill/SKILL.md`):
+```markdown
+---
+name: minha-skill
+description: Quando usar esta skill (o agente decide por esta frase)
+---
+Instruções passo a passo…
+```
+
+## 13. Atualizar, restaurar e desinstalar
+
+- **Atualizar:** rode o `install.sh` de novo (faz novo backup antes).
+- **Voltar ao que tinha antes:** `./uninstall.sh` restaura o backup mais recente.
+- Suas personalizações ficam no backup `~/.config/opencode.bak-*`.
+
+## 14. Solução de problemas
+
+| Sintoma | O que fazer |
+|---|---|
+| `opencode: comando não encontrado` | abra um novo terminal ou rode `source ~/.bashrc` |
+| agente/comando não aparece | `opencode debug agents` e `opencode debug config` mostram o que foi carregado |
+| `memory.md` não é lido | precisa estar na **raiz** do projeto, onde você abriu o `opencode` |
+| modelo não responde | `opencode models` e `opencode auth login` |
+| contexto enchendo | `/compact` ou nova sessão; veja a seção 11 |
+| quero começar do zero | `./uninstall.sh` |
+
+## 15. Roadmap: painel local
+
+Planejado: painel web local (`opencode-panel`) para editar tudo sem abrir arquivo:
+- editor de `opencode.json`, agentes, skills e comandos com formulários e validação;
+- **modo “Obsidian”**: cofre de notas em Markdown (`memory.md`, `.opencode/memory/`), com `[[links]]`, backlinks, busca e grafo;
+- assistente para criar agentes/skills/comandos com ajuda da IA;
+- troca de modelo, permissões e MCP por interface;
+- backup e restauração com um clique.
+
+Acompanhe e sugira nas *Issues* do repositório.
