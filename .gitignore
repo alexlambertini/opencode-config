@@ -11,3 +11,4 @@ keys/
 .panel-backups/
 docker/.env
 panel-auth.json
+panel-settings.json

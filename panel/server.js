@@ -7,7 +7,13 @@ const http = require('http'), fs = require('fs'), path = require('path'), os = r
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : d; };
 const PORT = +arg('port', process.env.PANEL_PORT || 4000);
 const CFG = path.resolve((arg('config', process.env.OPENCODE_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode'))).replace(/^~/, os.homedir()));
-let PROJECT = path.resolve(arg('project', process.cwd()));
+const SETTINGS_FILE = path.join(CFG, 'panel-settings.json'); // pasta raiz e projeto escolhidos (lembrados entre sessoes)
+const loadSettings = () => { try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch { return {}; } };
+const saveSettings = o => { fs.mkdirSync(CFG, { recursive: true }); fs.writeFileSync(SETTINGS_FILE, JSON.stringify({ ...loadSettings(), ...o }, null, 2)); };
+const isDir = d => { try { return fs.statSync(d).isDirectory(); } catch { return false; } };
+const pick = (...c) => c.find(x => x && isDir(path.resolve(String(x).replace(/^~/, os.homedir()))));
+let ROOT = path.resolve(String(pick(arg('root', null), process.env.PANEL_ROOT, loadSettings().root, process.env.PANEL_DOCKER === '1' ? '/projects' : os.homedir())).replace(/^~/, os.homedir()));
+let PROJECT = path.resolve(String(pick(arg('project', null), loadSettings().project, ROOT, process.cwd())).replace(/^~/, os.homedir()));
 const TOKEN = crypto.randomBytes(16).toString('hex'); // protege contra paginas de terceiros chamando a API local
 const PUB = path.join(__dirname, 'public');
 const { spawn, spawnSync } = require('child_process');
@@ -110,9 +116,16 @@ const guessReasoning = id => /(^|[\/\-_:])(o1|o3|o4|r1|reason|thinking|qwq|gpt-5
 
 async function api(req, res, url) {
   const m = req.method, p = url.pathname, q = url.searchParams;
-  if (p === '/api/state') return ok(res, { config: CFG, project: PROJECT, configFile: CFG_FILE, exists: fs.existsSync(CFG_FILE), presets: PRESETS,
+  if (p === '/api/state') return ok(res, { config: CFG, project: PROJECT, root: ROOT, configFile: CFG_FILE, exists: fs.existsSync(CFG_FILE), presets: PRESETS,
     model: loadCfg().model || null, providers: providerView(loadCfg()), thinkingDisplay: (readJSON(CLI_FILE, {}).session || {}).thinking || 'hide', permission: loadCfg().permission || {} });
-  if (p === '/api/project' && m === 'POST') { const b = await body(req); const d = path.resolve(String(b.path || '').replace(/^~/, os.homedir())); if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) return fail(res, 400, 'pasta nao existe'); PROJECT = d; return ok(res, { project: PROJECT }); }
+  if (p === '/api/project' && m === 'POST') { const b = await body(req); const d = path.resolve(String(b.path || '').replace(/^~/, os.homedir())); if (!isDir(d)) return fail(res, 400, 'pasta nao existe'); PROJECT = d; saveSettings({ project: d }); return ok(res, { project: PROJECT }); }
+  if (p === '/api/root' && m === 'POST') { const b = await body(req); const d = path.resolve(String(b.path || '').replace(/^~/, os.homedir())); if (!isDir(d)) return fail(res, 400, 'pasta nao existe'); ROOT = d; saveSettings({ root: d }); return ok(res, { root: ROOT }); }
+  if (p === '/api/projects' && m === 'GET') { // lista as subpastas da raiz; por padrao so as que parecem projetos
+    const all = q.get('all') === '1'; const MK = [['.git', 'git'], ['package.json', 'node'], ['pyproject.toml', 'python'], ['requirements.txt', 'python'], ['go.mod', 'go'], ['Cargo.toml', 'rust'], ['composer.json', 'php'], ['docker-compose.yml', 'docker'], ['docker-compose.yaml', 'docker'], ['compose.yml', 'docker'], ['Makefile', 'make'], ['.opencode', 'opencode']];
+    let es = []; try { es = fs.readdirSync(ROOT, { withFileTypes: true }); } catch (e) { return fail(res, 400, 'nao consegui ler ' + ROOT + ': ' + e.message); }
+    const list = []; for (const e of es) { if (!e.isDirectory() && !(e.isSymbolicLink() && isDir(path.join(ROOT, e.name)))) continue; if (e.name.startsWith('.') || e.name === 'node_modules') continue; const dir = path.join(ROOT, e.name); const tags = [...new Set(MK.filter(([f]) => fs.existsSync(path.join(dir, f))).map(([, t]) => t))]; const hasMemory = fs.existsSync(path.join(dir, 'memory.md')); if (!all && !tags.length && !hasMemory) continue; list.push({ name: e.name, path: dir, tags, hasMemory }); if (list.length >= 400) break; }
+    list.sort((a, b) => (b.hasMemory - a.hasMemory) || a.name.localeCompare(b.name)); return ok(res, { root: ROOT, current: PROJECT, projects: list, hidden: all ? 0 : es.filter(e => e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules').length - list.length });
+  }
 
   // modelos / provedores
   if (p === '/api/provider/discover' && m === 'POST') {
@@ -244,6 +257,6 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain', 'cache-control': 'no-store' }); res.end(data);
   } catch (e) { fail(res, 500, e.message); }
 });
-server.listen(PORT, BIND, () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(Ctrl+C para sair)\n`);
+server.listen(PORT, BIND, () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Raiz   : ${ROOT}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(Ctrl+C para sair)\n`);
   if (process.argv.includes('--open')) { const u = `http://localhost:${PORT}/`; try { IS_WIN ? spawn('cmd', ['/c', 'start', '', u], { detached: true, stdio: 'ignore' }).unref() : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [u], { detached: true, stdio: 'ignore' }).on('error', () => { }).unref(); } catch { } }
 });
