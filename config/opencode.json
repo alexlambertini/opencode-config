@@ -113,6 +113,11 @@
       "type": "remote",
       "url": "https://mcp.context7.com/mcp",
       "oauth": false
+    },
+    "cloudflare": {
+      "type": "remote",
+      "url": "https://mcp.cloudflare.com/mcp",
+      "enabled": false
     }
   },
   "commands": {

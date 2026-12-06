@@ -32,7 +32,7 @@ async function api(path,opt={}){const r=await fetch('/api/'+path,{...opt,headers
 function toast(m,bad){const t=$('#toast');t.textContent=m;t.style.borderColor=bad?'var(--er)':'var(--ok)';t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)}
 const guard=f=>async(...a)=>{try{return await f(...a)}catch(e){toast(e.message,1)}};
 let S={},tab='models';
-const TABS={models:'Modelos',files:'Agentes · Skills · Comandos',vault:'Cofre (notas)',posture:'Postura crítica',help:'Ajuda'};
+const TABS={models:'Modelos',files:'Agentes · Skills · Comandos',vault:'Cofre (notas)',posture:'Postura crítica',mcp:'MCP',deps:'Dependências',help:'Ajuda'};
 function nav(){$('#nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button class="${k===tab?'on':''}" data-t="${k}">${v}</button>`).join('');$('#nav').onclick=e=>{if(e.target.dataset.t){tab=e.target.dataset.t;render()}}}
 async function render(){nav();S=await api('state');$('#where').textContent='config: '+S.config;await VIEWS[tab]()}
 
@@ -105,10 +105,30 @@ async posture(){
   $('#psv').onclick=guard(async()=>{await api('posture',{method:'POST',body:{content:$('#pt').value,enabled:$('#pen').checked}});toast('Salvo. Vale na próxima sessão.')});
   $('#prs').onclick=guard(async()=>{if(confirm('Substituir pelo texto padrão?')){await api('posture',{method:'POST',body:{restore:true}});render()}});
 },
+async mcp(){
+  const L=await api('mcp');
+  $('#main').innerHTML=`<div class="card"><h2>Servidores MCP</h2><p class="mu">MCPs dão ferramentas ao agente, mas <b>cada ferramenta ocupa tokens em toda mensagem</b>. Mantenha ligados só os que usa. Servidores em <b>Code Mode</b> expõem só <code>search()</code> e <code>execute()</code> (~1.000 tokens para uma API inteira).</p>
+  <table>${L.map(x=>`<tr><td><b>${esc(x.id)}</b> ${x.codemode?'<span class="tag ok">Code Mode</span>':''}<br><small>${esc(x.type)} · ${esc(x.url||(x.command||[]).join(' '))}</small></td><td>Ligado <label class="sw"><input type="checkbox" data-t="${esc(x.id)}" ${x.enabled?'checked':''}><span></span></label></td><td><button class="b s" data-x="${esc(x.id)}">Remover</button></td></tr>`).join('')||'<tr><td class="mu">Nenhum.</td></tr>'}</table>
+  <p class="mu" style="margin-top:10px">O <b>cloudflare</b> vem desligado: precisa de login na sua conta Cloudflare (rode <code>opencode mcp auth cloudflare</code> depois de ligar).</p></div>
+  <div class="card"><h2>Adicionar servidor</h2><div class="row"><select id="mt" style="width:auto"><option value="remote">Remoto (URL)</option><option value="local">Local (comando)</option></select><input class="grow" id="mn" placeholder="nome (ex.: github)"><input class="grow" id="mv" placeholder="https://servidor/mcp"></div>
+  <div class="row" style="margin-top:10px"><button class="b" id="ma">Adicionar</button><button class="b s" id="mc7">+ Context7 (docs)</button><button class="b s" id="mcf">+ Cloudflare (Code Mode)</button></div></div>`;
+  const add=guard(async(b)=>{await api('mcp/save',{method:'POST',body:b});toast('Salvo. Reinicie o opencode (ou opencode reload).');render()});
+  $('#ma').onclick=()=>add({id:$('#mn').value,type:$('#mt').value,url:$('#mv').value,command:$('#mv').value,enabled:true});
+  $('#mc7').onclick=()=>add({id:'context7',type:'remote',url:'https://mcp.context7.com/mcp',enabled:true});
+  $('#mcf').onclick=()=>add({id:'cloudflare',type:'remote',url:'https://mcp.cloudflare.com/mcp',enabled:false});
+  $('#mt').onchange=e=>$('#mv').placeholder=e.target.value==='remote'?'https://servidor/mcp':'npx -y pacote-mcp';
+  $('#main').onchange=guard(async e=>{if(e.target.dataset.t){await api('mcp/save',{method:'POST',body:{id:e.target.dataset.t,enabled:e.target.checked}});toast('Salvo')}});
+  $('#main').onclick=guard(async e=>{if(e.target.dataset.x&&confirm('Remover '+e.target.dataset.x+'?')){await api('mcp/delete',{method:'POST',body:{id:e.target.dataset.x}});render()}});
+},
+async deps(){
+  const D=await api('deps');
+  $('#main').innerHTML=`<div class="card"><h2>Dependências</h2><p class="mu">Sistema: ${esc(D.platform)}. O painel instala o que for possível com um clique (pode levar alguns minutos).</p><table>${D.items.map(i=>`<tr><td><b>${esc(i.label)}</b><br><small>${esc(i.path||'não encontrado')}</small></td><td><span class="tag ${i.found?'ok':'er'}">${i.found?esc(i.version||'ok'):'faltando'}</span></td><td>${i.found?'':`<button class="b" data-i="${i.id}">Instalar</button>`}</td></tr>`).join('')}</table><pre id="out" class="mu" style="white-space:pre-wrap"></pre></div>`;
+  $('#main').onclick=guard(async e=>{const id=e.target.dataset.i;if(!id)return;if(!confirm('Instalar '+id+' agora?'))return;e.target.disabled=true;e.target.textContent='Instalando...';try{const r=await api('deps/install',{method:'POST',body:{id}});$('#out').textContent=r.output;toast(r.ok?'Instalado':'Falhou (veja a saída)',!r.ok);if(r.ok)render()}finally{e.target.disabled=false}});
+},
 async help(){$('#main').innerHTML=`<div class="card md"><h2>Como usar</h2>
 <b>Modelos</b>: escolha o serviço, cole a API key, clique em “Buscar modelos”, marque os que quer, ligue “Pensa” nos que raciocinam e salve. Depois defina o padrão.
 <b>Pensa</b> = o modelo devolve raciocínio e o opencode passa a reconhecê-lo. O <b>nível de esforço</b> você troca dentro do opencode com <code>/thinking</code>. “Mostrar pensamento” só controla se o raciocínio aparece no terminal.
-<b>Postura crítica</b>: regras para o agente discordar com evidências e pesquisar; ligue, desligue e edite o texto.
+<b>MCP</b>: ligue/desligue servidores (cada ferramenta custa tokens). <b>Dependências</b>: instala o opencode (e o Git no Windows) com um clique.\n<b>Postura crítica</b>: regras para o agente discordar com evidências e pesquisar; ligue, desligue e edite o texto.
 <b>Agentes · Skills · Comandos</b>: edite os arquivos ou crie novos preenchendo “Para que serve?”.
 <b>Cofre</b>: notas do projeto (memory.md e .opencode/memory/) com [[links]], backlinks, busca e grafo. Troque o projeto no topo.
 Toda alteração faz backup em <code>.panel-backups/</code>. Depois de mudar modelos, reinicie o opencode (ou use <code>/reload</code>).

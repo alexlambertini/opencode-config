@@ -10,6 +10,8 @@ const CFG = path.resolve((arg('config', process.env.OPENCODE_CONFIG_DIR || path.
 let PROJECT = path.resolve(arg('project', process.cwd()));
 const TOKEN = crypto.randomBytes(16).toString('hex'); // protege contra paginas de terceiros chamando a API local
 const PUB = path.join(__dirname, 'public');
+const { spawn, spawnSync } = require('child_process');
+const IS_WIN = process.platform === 'win32';
 const CFG_FILE = path.join(CFG, 'opencode.json');
 const KEYS = path.join(CFG, 'keys');
 const CLI_FILE = path.join(CFG, 'cli.json');
@@ -112,6 +114,34 @@ async function api(req, res, url) {
   if (p === '/api/thinking-display' && m === 'POST') { const b = await body(req); const c = readJSON(CLI_FILE, { $schema: 'https://opencode.ai/v2/cli.json' }); c.session = { ...(c.session || {}), thinking: b.value === 'show' ? 'show' : 'hide' }; writeSafe(CLI_FILE, JSON.stringify(c, null, 2) + '\n'); return ok(res, { ok: true }); }
   if (p === '/api/permission' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); cfg.permission = b.permission || {}; saveCfg(cfg); return ok(res, { ok: true }); }
 
+  // MCP
+  if (p === '/api/mcp' && m === 'GET') { const M = loadCfg().mcp || {}; return ok(res, Object.entries(M).map(([id, v]) => ({ id, type: v.type || (v.command ? 'local' : 'remote'), url: v.url, command: v.command, enabled: v.enabled !== false, codemode: /mcp\.cloudflare\.com/.test(v.url || '') }))); }
+  if (p === '/api/mcp/save' && m === 'POST') {
+    const b = await body(req); const id = slug(b.id); if (!id) return fail(res, 400, 'nome invalido'); const cfg = loadCfg(); cfg.mcp = cfg.mcp || {}; const cur = cfg.mcp[id] || {};
+    if (b.type === 'remote') { if (!/^https?:\/\//.test(b.url || '')) return fail(res, 400, 'URL invalida'); cfg.mcp[id] = { ...cur, type: 'remote', url: b.url, enabled: b.enabled !== false }; }
+    else if (b.type === 'local') { const cmd = String(b.command || '').trim().split(/\s+/).filter(Boolean); if (!cmd.length) return fail(res, 400, 'comando vazio'); cfg.mcp[id] = { ...cur, type: 'local', command: cmd, enabled: b.enabled !== false }; }
+    else if (typeof b.enabled === 'boolean' && cur.type) cfg.mcp[id] = { ...cur, enabled: b.enabled };
+    else return fail(res, 400, 'tipo invalido');
+    saveCfg(cfg); return ok(res, { ok: true });
+  }
+  if (p === '/api/mcp/delete' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); if (cfg.mcp) delete cfg.mcp[b.id]; saveCfg(cfg); return ok(res, { ok: true }); }
+
+  // dependencias
+  if (p === '/api/deps' && m === 'GET') {
+    const has = c => { const r = spawnSync(IS_WIN ? 'where' : 'which', [c], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() : null; };
+    const ver = (c, a = ['--version']) => { const r = spawnSync(c, a, { encoding: 'utf8', shell: IS_WIN }); return r.status === 0 ? (r.stdout || '').trim().split('\n')[0] : null; };
+    const items = [['node', 'Node.js (executa o painel)'], ['npm', 'npm'], ['git', 'Git'], ['opencode', 'opencode']].map(([id, label]) => { const p0 = has(id); return { id, label, found: !!p0, path: p0, version: p0 ? ver(id) : null }; });
+    return ok(res, { platform: process.platform, items });
+  }
+  if (p === '/api/deps/install' && m === 'POST') { // comandos fixos (nada vindo do navegador e executado)
+    const b = await body(req); const win = IS_WIN;
+    const CMDS = { opencode: win ? ['npm', ['install', '-g', 'opencode-ai']] : ['bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash']],
+      git: win ? ['winget', ['install', '--id', 'Git.Git', '-e', '--accept-package-agreements', '--accept-source-agreements']] : null };
+    const c = CMDS[b.id]; if (!c) return fail(res, 400, b.id === 'node' ? 'Instale o Node.js manualmente (nodejs.org): o painel precisa dele para rodar.' : 'instalacao automatica indisponivel para ' + b.id + ' neste sistema');
+    const r = spawnSync(c[0], c[1], { encoding: 'utf8', shell: win, timeout: 300000 });
+    return ok(res, { ok: r.status === 0, output: ((r.stdout || '') + (r.stderr || '')).slice(-3000) });
+  }
+
   // postura critica
   if (p === '/api/posture' && m === 'GET') { const f = path.join(CFG, 'postura-critica.md'); const ins = loadCfg().instructions || []; return ok(res, { enabled: ins.some(x => /postura-critica\.md$/.test(x)), content: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '' }); }
   if (p === '/api/posture' && m === 'POST') {
@@ -160,4 +190,6 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain', 'cache-control': 'no-store' }); res.end(data);
   } catch (e) { fail(res, 500, e.message); }
 });
-server.listen(PORT, '127.0.0.1', () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(somente local; Ctrl+C para sair)\n`); });
+server.listen(PORT, '127.0.0.1', () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(somente local; Ctrl+C para sair)\n`);
+  if (process.argv.includes('--open')) { const u = `http://localhost:${PORT}/`; try { IS_WIN ? spawn('cmd', ['/c', 'start', '', u], { detached: true, stdio: 'ignore' }).unref() : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [u], { detached: true, stdio: 'ignore' }).on('error', () => { }).unref(); } catch { } }
+});

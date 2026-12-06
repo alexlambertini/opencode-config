@@ -97,7 +97,7 @@ cat <<MSG
 Pronto! Proximos passos:
   1. cd seu-projeto && opencode
   2. Rode /mem-init para criar o memory.md do projeto
-  3. Painel de configuracao: opencode-panel  (abre em http://localhost:4000)
+  3. Painel de configuracao: opencode-panel --open  (http://localhost:4000)
   4. Modelo padrao: opencode/big-pickle (gratuito). Para outros: /models  ou  opencode auth login
 Manual completo: https://github.com/$REPO#readme
 MSG

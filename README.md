@@ -28,7 +28,15 @@ Configuração pronta para o [opencode](https://opencode.ai) com **memória por 
 
 ## 1. Instalação em 1 minuto
 
-Requisitos: Linux ou macOS, `bash`, `curl` e `tar`.
+### Windows (PowerShell)
+```powershell
+irm https://raw.githubusercontent.com/alexlambertini/opencode-config/main/install.ps1 | iex
+```
+Instala o Node.js (via winget, se faltar), o opencode (via npm), a configuração e o painel, e cria na **área de trabalho** os atalhos **opencode** (terminal) e **opencode-panel** (abre o painel no navegador). Backup da config anterior em `.config\opencode.bak-*`.
+> Observação: o script do Windows ainda não foi testado em uma máquina Windows. Se algo falhar, abra uma Issue com a mensagem de erro.
+
+### Linux e macOS
+Requisitos: `bash`, `curl` e `tar`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/alexlambertini/opencode-config/main/install.sh | bash
@@ -262,13 +270,15 @@ opencode-panel            # abre em http://localhost:4000
 # opções: --port 4001  --project /caminho/do/projeto  --config ~/.config/opencode
 ```
 
-Requer Node ≥ 18. Se o comando não for encontrado, adicione `~/.local/bin` ao PATH ou rode `node ~/.config/opencode/panel/server.js`.
+Requer Node ≥ 18. Atalhos: no Windows, o instalador cria o atalho **opencode-panel** na área de trabalho; use `opencode-panel --open` para abrir o navegador sozinho. Se o comando não for encontrado, adicione `~/.local/bin` ao PATH ou rode `node ~/.config/opencode/panel/server.js`.
 
 | Aba | O que faz |
 |---|---|
 | **Modelos** | Escolha o serviço (OpenRouter, OpenAI, Groq, DeepSeek, Together, Mistral, Ollama, LM Studio ou outro), cole a **API key**, clique em *Buscar modelos*, marque os que quer e salve. Define o modelo padrão e liga **Pensa** por modelo. |
 | **Agentes · Skills · Comandos** | Edita os arquivos e **cria novos** só preenchendo nome, “para que serve” e instruções. |
 | **Cofre (notas)** | Estilo Obsidian: `memory.md`, `.opencode/memory/` e `notes/` com `[[links]]`, backlinks, busca e grafo. |
+| **MCP** | Liga/desliga servidores, adiciona remotos (URL) ou locais (comando) e remove. Vem com **Context7** (ligado) e **Cloudflare Code Mode** (desligado, precisa de login). |
+| **Dependências** | Mostra o que falta (Node, npm, Git, opencode) e instala o opencode (e o Git no Windows) com um clique. O Node precisa ser instalado antes, pois o painel roda nele. |
 | **Postura crítica** | Liga/desliga e edita as regras de discordar com evidências (seção 16). |
 
 **Sobre a API key:** fica em `~/.config/opencode/keys/<serviço>.key` (permissão 600) e o `opencode.json` só guarda a referência `{file:./keys/...}`. Nunca vai para o git (o `.gitignore` bloqueia `keys/`).
@@ -276,6 +286,10 @@ Requer Node ≥ 18. Se o comando não for encontrado, adicione `~/.local/bin` ao
 **Sobre “Pensa”:** marca que o modelo devolve raciocínio (campo `reasoningField`), para o opencode reconhecê-lo. O **nível de esforço** você troca dentro do opencode com `/thinking`. “Mostrar pensamento” só decide se o raciocínio aparece no terminal. A coluna é sugerida pelo nome do modelo (ex.: `r1`, `o3`, `reasoner`); ajuste se souber.
 
 Segurança do painel: só aceita `localhost`, exige um token por sessão e faz backup em `.panel-backups/` antes de qualquer alteração. Depois de mudar modelos, reinicie o opencode (ou use `opencode reload`).
+
+### MCP e economia de tokens (Code Mode)
+Cada ferramenta de um servidor MCP entra no contexto em **toda mensagem**. O **Code Mode** da Cloudflare expõe só `search()` e `execute()`: o modelo escreve código para chamar a API e lê só o resultado, e a API inteira cabe em cerca de 1.000 tokens ([blog da Cloudflare](https://blog.cloudflare.com/code-mode-mcp/)).
+O pacote já traz o servidor `cloudflare` (`https://mcp.cloudflare.com/mcp`) **desligado**, porque exige login na sua conta Cloudflare. Para usar: ligue na aba MCP e rode `opencode mcp auth cloudflare` (se o login não abrir sozinho). Mantenha ligados só os MCPs que usa.
 
 ## 16. Postura crítica (discordar com evidências)
 
