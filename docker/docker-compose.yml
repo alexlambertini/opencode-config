@@ -1,0 +1,22 @@
+# opencode-panel em Docker, acessivel so pela rede Tailscale.
+# Uso: copie esta pasta para /srv/docker/services/opencode-panel, crie o .env (veja .env.example) e rode: docker compose up -d --build
+services:
+  opencode-panel:
+    build:
+      context: ./src
+      dockerfile: Dockerfile
+    container_name: opencode-panel
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    ports:
+      - "${TAILSCALE_IP}:${PANEL_PORT:-4000}:4000"   # publicado SOMENTE no IP do Tailscale
+    environment:
+      PANEL_PASSWORD: "${PANEL_PASSWORD}"
+      PANEL_ALLOWED_HOSTS: "${PANEL_ALLOWED_HOSTS}"
+    volumes:
+      - "${OPENCODE_CONFIG_DIR}:/config"    # ~/.config/opencode (o painel edita aqui)
+      - "${PROJECTS_DIR:-./projects}:/projects"   # pasta de notas/projetos do cofre
+    read_only: true
+    tmpfs: [ "/tmp" ]
+    cap_drop: [ "ALL" ]
+    security_opt: [ "no-new-privileges:true" ]

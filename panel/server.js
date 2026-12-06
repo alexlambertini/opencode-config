@@ -12,6 +12,13 @@ const TOKEN = crypto.randomBytes(16).toString('hex'); // protege contra paginas 
 const PUB = path.join(__dirname, 'public');
 const { spawn, spawnSync } = require('child_process');
 const IS_WIN = process.platform === 'win32';
+// Modo rede (Docker/Tailscale): PANEL_BIND, PANEL_ALLOWED_HOSTS (lista separada por virgula), PANEL_PASSWORD, PANEL_DOCKER=1
+const BIND = process.env.PANEL_BIND || '127.0.0.1';
+const ALLOWED = ['localhost', '127.0.0.1', '[::1]', ...String(process.env.PANEL_ALLOWED_HOSTS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean)];
+const PASSWORD = process.env.PANEL_PASSWORD || '';
+const IN_DOCKER = process.env.PANEL_DOCKER === '1';
+const hostOnly = h => { h = String(h || '').toLowerCase(); return h.startsWith('[') ? h.slice(0, h.indexOf(']') + 1) : h.split(':')[0]; };
+const safeEq = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const CFG_FILE = path.join(CFG, 'opencode.json');
 const KEYS = path.join(CFG, 'keys');
 const CLI_FILE = path.join(CFG, 'cli.json');
@@ -134,13 +141,15 @@ async function api(req, res, url) {
     return ok(res, { platform: process.platform, items });
   }
   if (p === '/api/deps/install' && m === 'POST') { // comandos fixos (nada vindo do navegador e executado)
-    const b = await body(req); const win = IS_WIN;
+    if (IN_DOCKER) return fail(res, 400, 'Rodando em container: instale as dependencias no host, nao aqui.'); const b = await body(req); const win = IS_WIN;
     const CMDS = { opencode: win ? ['npm', ['install', '-g', 'opencode-ai']] : ['bash', ['-c', 'curl -fsSL https://opencode.ai/install | bash']],
       git: win ? ['winget', ['install', '--id', 'Git.Git', '-e', '--accept-package-agreements', '--accept-source-agreements']] : null };
     const c = CMDS[b.id]; if (!c) return fail(res, 400, b.id === 'node' ? 'Instale o Node.js manualmente (nodejs.org): o painel precisa dele para rodar.' : 'instalacao automatica indisponivel para ' + b.id + ' neste sistema');
     const r = spawnSync(c[0], c[1], { encoding: 'utf8', shell: win, timeout: 300000 });
     return ok(res, { ok: r.status === 0, output: ((r.stdout || '') + (r.stderr || '')).slice(-3000) });
   }
+
+  if (p === '/api/agents' && m === 'GET') { const out = []; for (const f of listFiles(path.join(CFG, 'agents'))) { const t = fs.readFileSync(path.join(CFG, 'agents', f), 'utf8'); const fm = (/^---\n([\s\S]*?)\n---/.exec(t) || [])[1] || ''; out.push({ id: f.replace(/\.md$/, ''), description: ((/^description:\s*(.*)$/m.exec(fm)) || [])[1] || '', mode: ((/^mode:\s*(\w+)/m.exec(fm)) || [])[1] || 'all', orchestrator: /^\s+task:/m.test(fm), delegates: [...fm.matchAll(/^\s{4}(\w[\w-]*):\s*allow/gm)].map(x => x[1]) }); } for (const k of ['explore', 'general']) if (!out.some(a => a.id === k)) out.push({ id: k, description: '(nativo)', mode: 'subagent', orchestrator: false, delegates: [] }); return ok(res, out); }
 
   // postura critica
   if (p === '/api/posture' && m === 'GET') { const f = path.join(CFG, 'postura-critica.md'); const ins = loadCfg().instructions || []; return ok(res, { enabled: ins.some(x => /postura-critica\.md$/.test(x)), content: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '' }); }
@@ -163,6 +172,11 @@ async function api(req, res, url) {
     if (b.kind === 'agents') { rel = `agents/${n}.md`; txt = `---\ndescription: ${d}\nmode: subagent\ntemperature: ${b.temperature ?? 0.2}\npermission:\n  bash: ${b.bash || 'deny'}\n---\n${b.instructions || 'Responda em portugues do Brasil, de forma direta.'}\n`; }
     else if (b.kind === 'command') { rel = `command/${n}.md`; txt = `---\ndescription: ${d}\nagent: ${b.agent || 'build'}\n---\n${b.instructions || 'Descreva aqui o que o comando faz. Argumentos: $ARGUMENTS'}\n`; }
     else if (b.kind === 'skills') { rel = `skills/${n}/SKILL.md`; txt = `---\nname: ${n}\ndescription: ${d}\n---\n${b.instructions || 'Instrucoes passo a passo.'}\n`; }
+    else if (b.kind === 'orchestrator') {
+      const known = new Set([...listFiles(path.join(CFG, 'agents')).map(f => f.replace(/\.md$/, '')), 'explore', 'general']);
+      const dl = (b.delegates || []).map(slug).filter(x => known.has(x) && x !== n); if (!dl.length) return fail(res, 400, 'escolha ao menos um subagente');
+      rel = `agents/${n}.md`; txt = `---\ndescription: ${d}\nmode: primary\ntemperature: 0.1\npermission:\n  edit: deny\n  bash: deny\n  task:\n    "*": deny\n${dl.map(x => `    ${x}: allow`).join('\n')}\n---\n${b.instructions || 'Responda em portugues do Brasil. Voce coordena, nao implementa: divida a tarefa, delegue com instrucoes completas, confira cada retorno com evidencia e entregue um resumo curto.'}\n`;
+    }
     else return fail(res, 400, 'tipo invalido');
     const f = within(CFG, rel); if (fs.existsSync(f)) return fail(res, 409, 'ja existe: ' + rel); writeSafe(f, txt); return ok(res, { ok: true, path: rel });
   }
@@ -177,11 +191,15 @@ async function api(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const url = new URL(req.url, 'http://x'); const host = (req.headers.host || '').split(':')[0];
-    if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return fail(res, 403, 'host invalido'); // anti DNS-rebinding
+    const url = new URL(req.url, 'http://x'); const host = hostOnly(req.headers.host);
+    if (!ALLOWED.includes(host)) return fail(res, 403, 'host invalido'); // anti DNS-rebinding
+    if (PASSWORD) { // senha (HTTP Basic) obrigatoria no modo rede
+      const m = /^Basic (.+)$/.exec(req.headers.authorization || ''); const given = m ? Buffer.from(m[1], 'base64').toString().split(':').slice(1).join(':') : '';
+      if (!safeEq(given, PASSWORD)) { res.writeHead(401, { 'www-authenticate': 'Basic realm="opencode-panel"' }); return res.end('Senha necessaria'); }
+    }
     if (url.pathname.startsWith('/api/')) {
       if (req.headers['x-panel-token'] !== TOKEN) return fail(res, 401, 'token invalido: abra o link impresso no terminal');
-      const origin = req.headers.origin; if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return fail(res, 403, 'origem invalida');
+      const origin = req.headers.origin; if (origin) { let oh = ''; try { oh = hostOnly(new URL(origin).host); } catch { } if (!ALLOWED.includes(oh)) return fail(res, 403, 'origem invalida'); }
       return await api(req, res, url);
     }
     let f = url.pathname === '/' ? 'index.html' : url.pathname.slice(1); const full = within(PUB, f);
@@ -190,6 +208,6 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain', 'cache-control': 'no-store' }); res.end(data);
   } catch (e) { fail(res, 500, e.message); }
 });
-server.listen(PORT, '127.0.0.1', () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(somente local; Ctrl+C para sair)\n`);
+server.listen(PORT, BIND, () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(Ctrl+C para sair)\n`);
   if (process.argv.includes('--open')) { const u = `http://localhost:${PORT}/`; try { IS_WIN ? spawn('cmd', ['/c', 'start', '', u], { detached: true, stdio: 'ignore' }).unref() : spawn(process.platform === 'darwin' ? 'open' : 'xdg-open', [u], { detached: true, stdio: 'ignore' }).on('error', () => { }).unref(); } catch { } }
 });

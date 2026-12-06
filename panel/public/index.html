@@ -32,7 +32,7 @@ async function api(path,opt={}){const r=await fetch('/api/'+path,{...opt,headers
 function toast(m,bad){const t=$('#toast');t.textContent=m;t.style.borderColor=bad?'var(--er)':'var(--ok)';t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3500)}
 const guard=f=>async(...a)=>{try{return await f(...a)}catch(e){toast(e.message,1)}};
 let S={},tab='models';
-const TABS={models:'Modelos',files:'Agentes · Skills · Comandos',vault:'Cofre (notas)',posture:'Postura crítica',mcp:'MCP',deps:'Dependências',help:'Ajuda'};
+const TABS={models:'Modelos',files:'Agentes · Skills · Comandos',vault:'Cofre (notas)',posture:'Postura crítica',orch:'Orquestradores',mcp:'MCP',deps:'Dependências',help:'Ajuda'};
 function nav(){$('#nav').innerHTML=Object.entries(TABS).map(([k,v])=>`<button class="${k===tab?'on':''}" data-t="${k}">${v}</button>`).join('');$('#nav').onclick=e=>{if(e.target.dataset.t){tab=e.target.dataset.t;render()}}}
 async function render(){nav();S=await api('state');$('#where').textContent='config: '+S.config;await VIEWS[tab]()}
 
@@ -104,6 +104,23 @@ async posture(){
   $('#pen').onchange=guard(async e=>{await api('posture',{method:'POST',body:{enabled:e.target.checked}});toast(e.target.checked?'Postura ativada':'Postura desativada')});
   $('#psv').onclick=guard(async()=>{await api('posture',{method:'POST',body:{content:$('#pt').value,enabled:$('#pen').checked}});toast('Salvo. Vale na próxima sessão.')});
   $('#prs').onclick=guard(async()=>{if(confirm('Substituir pelo texto padrão?')){await api('posture',{method:'POST',body:{restore:true}});render()}});
+},
+async orch(){
+  const A=await api('agents'),subs=A.filter(a=>a.mode!=='primary'),orchs=A.filter(a=>a.orchestrator);
+  $('#main').innerHTML=`<div class="card md"><h2>O que é um orquestrador?</h2>Um agente que <b>coordena em vez de executar</b>: divide uma tarefa grande em partes, <b>delega a subagentes especialistas</b> (cada um com seu papel e suas permissões), confere os resultados e entrega um resumo. Ele não edita arquivos — quem edita é o <code>executor</code>.
+<b>Para que serve</b>
+• tarefas grandes com várias partes independentes (ex.: migrar vários módulos, auditar + corrigir + revisar);
+• separar papéis: explorar → criticar o plano → implementar → revisar;
+• manter o contexto principal limpo: cada subagente trabalha em contexto próprio e devolve só o resumo.
+<b>Quando NÃO usar</b>: tarefas pequenas (1-2 passos). Orquestrar gasta mais tokens (cada subagente tem seu contexto); para o dia a dia use o <code>build</code>.
+<b>Como usar</b>: no opencode, aperte <code>Tab</code> para trocar para o agente primário <code>orquestrador</code> e descreva o objetivo.
+<b>Como funciona por baixo</b>: é um arquivo em <code>agents/</code> com <code>mode: primary</code> e uma lista <code>permission.task</code> que define quais subagentes ele pode chamar. Nada fora da lista é permitido.</div>
+  <div class="card"><h2>Orquestradores existentes</h2>${orchs.map(o=>`<div style="margin-bottom:8px"><b>${esc(o.id)}</b> <small>→ delega a: ${esc(o.delegates.join(', ')||'—')}</small><br><small>${esc(o.description)}</small></div>`).join('')||'<p class="mu">Nenhum.</p>'}<small>Para editar o texto, use a aba “Agentes · Skills · Comandos”.</small></div>
+  <div class="card"><h2>Criar orquestrador</h2><div class="row"><div class="grow"><label class="f">Nome</label><input id="on" placeholder="ex.: lider-backend"></div><div class="grow" style="flex-basis:360px"><label class="f">Para que serve?</label><input id="od" placeholder="Ex.: Coordena mudanças no backend: explora, planeja, implementa e revisa"></div></div>
+  <label class="f">Subagentes que ele pode chamar</label><div class="row">${subs.map(a=>`<label style="display:flex;gap:6px;align-items:center;min-width:220px"><input type="checkbox" style="width:auto" data-d="${esc(a.id)}" ${['explore','executor','reviewer'].includes(a.id)?'checked':''}> <span><b>${esc(a.id)}</b><br><small>${esc(a.description.slice(0,70))}</small></span></label>`).join('')}</div>
+  <label class="f">Instruções <small>(como ele deve dividir, delegar e conferir; vazio = modelo padrão)</small></label><textarea id="oi" style="min-height:120px"></textarea>
+  <div class="row" style="margin-top:10px"><button class="b" id="oc">Criar orquestrador</button><small>Nasce sem permissão de editar e sem Bash. Crie subagentes novos na aba “Agentes”.</small></div></div>`;
+  $('#oc').onclick=guard(async()=>{const d=[...document.querySelectorAll('[data-d]:checked')].map(x=>x.dataset.d);const r=await api('new',{method:'POST',body:{kind:'orchestrator',name:$('#on').value,description:$('#od').value,delegates:d,instructions:$('#oi').value}});toast('Criado: '+r.path+'. Reinicie o opencode e use Tab.');render()});
 },
 async mcp(){
   const L=await api('mcp');

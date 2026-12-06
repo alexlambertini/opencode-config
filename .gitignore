@@ -9,3 +9,4 @@ node_modules/
 config/opencode.local.json
 keys/
 .panel-backups/
+docker/.env

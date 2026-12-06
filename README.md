@@ -128,6 +128,8 @@ Fica na **raiz de cada projeto** e é carregado em toda sessão (via `instructio
 | `plan` | primário | investiga e propõe plano; **não altera nada** | só comandos de leitura |
 | `reviewer` | subagente | revisão independente da mudança | sem edição e sem Bash |
 | `explore` | nativo | busca rápida no código | somente leitura |
+| `orquestrador` | primário | divide tarefas grandes e **delega** a subagentes; confere os resultados | não edita nem usa Bash; só chama os subagentes da lista |
+| `executor` | subagente | implementa UMA subtarefa (edita e roda testes); usado pelo orquestrador | permissões globais |
 | `memory` | subagente | mantém o `memory.md` barato e rápido | sem Bash |
 | `critico` | subagente | revisor cético: discorda com evidências, pesquisa, compara alternativas | sem edição e sem Bash |
 
@@ -277,6 +279,7 @@ Requer Node ≥ 18. Atalhos: no Windows, o instalador cria o atalho **opencode-p
 | **Modelos** | Escolha o serviço (OpenRouter, OpenAI, Groq, DeepSeek, Together, Mistral, Ollama, LM Studio ou outro), cole a **API key**, clique em *Buscar modelos*, marque os que quer e salve. Define o modelo padrão e liga **Pensa** por modelo. |
 | **Agentes · Skills · Comandos** | Edita os arquivos e **cria novos** só preenchendo nome, “para que serve” e instruções. |
 | **Cofre (notas)** | Estilo Obsidian: `memory.md`, `.opencode/memory/` e `notes/` com `[[links]]`, backlinks, busca e grafo. |
+| **Orquestradores** | Explica o que são, quando usar, e cria novos escolhendo quais subagentes ele pode chamar. |
 | **MCP** | Liga/desliga servidores, adiciona remotos (URL) ou locais (comando) e remove. Vem com **Context7** (ligado) e **Cloudflare Code Mode** (desligado, precisa de login). |
 | **Dependências** | Mostra o que falta (Node, npm, Git, opencode) e instala o opencode (e o Git no Windows) com um clique. O Node precisa ser instalado antes, pois o painel roda nele. |
 | **Postura crítica** | Liga/desliga e edita as regras de discordar com evidências (seção 16). |
@@ -286,6 +289,14 @@ Requer Node ≥ 18. Atalhos: no Windows, o instalador cria o atalho **opencode-p
 **Sobre “Pensa”:** marca que o modelo devolve raciocínio (campo `reasoningField`), para o opencode reconhecê-lo. O **nível de esforço** você troca dentro do opencode com `/thinking`. “Mostrar pensamento” só decide se o raciocínio aparece no terminal. A coluna é sugerida pelo nome do modelo (ex.: `r1`, `o3`, `reasoner`); ajuste se souber.
 
 Segurança do painel: só aceita `localhost`, exige um token por sessão e faz backup em `.panel-backups/` antes de qualquer alteração. Depois de mudar modelos, reinicie o opencode (ou use `opencode reload`).
+
+### Orquestradores
+Um **orquestrador** coordena em vez de executar: divide a tarefa, delega a subagentes (cada um com papel e permissões próprios), confere os retornos e entrega um resumo. Use em tarefas **grandes e com partes independentes**; em tarefas pequenas use o `build` (orquestrar gasta mais tokens, pois cada subagente tem seu próprio contexto).
+Uso: `Tab` troca para o agente `orquestrador` → descreva o objetivo. Ele chama `explore` (mapear), `critico` (avaliar o plano), `executor` (implementar) e `reviewer` (revisar).
+Criar um novo: aba **Orquestradores** do painel (nome, “para que serve”, subagentes permitidos, instruções) ou um arquivo `agents/nome.md` com `mode: primary` e `permission.task` listando os subagentes permitidos (`"*": deny` bloqueia o resto).
+
+### Painel em Docker (rede Tailscale)
+Em `docker/` há um `docker-compose.yml` pronto. Copie `docker/` para uma pasta do servidor, coloque `panel/` e `config/postura-critica.md` em `src/` (veja o `Dockerfile`), copie `.env.example` para `.env` e preencha `TAILSCALE_IP`, `PANEL_PASSWORD` (`openssl rand -base64 18`), `PANEL_ALLOWED_HOSTS` e `OPENCODE_CONFIG_DIR`; depois `docker compose up -d --build`. A porta é publicada **somente no IP do Tailscale**, com senha (HTTP Basic) e rootfs somente leitura. Variáveis do painel: `PANEL_BIND`, `PANEL_ALLOWED_HOSTS`, `PANEL_PASSWORD`, `PANEL_DOCKER=1`. Em container a aba Dependências não instala nada (instale no host).
 
 ### MCP e economia de tokens (Code Mode)
 Cada ferramenta de um servidor MCP entra no contexto em **toda mensagem**. O **Code Mode** da Cloudflare expõe só `search()` e `execute()`: o modelo escreve código para chamar a API e lê só o resultado, e a API inteira cabe em cerca de 1.000 tokens ([blog da Cloudflare](https://blog.cloudflare.com/code-mode-mcp/)).
