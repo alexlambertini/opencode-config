@@ -1,0 +1,17 @@
+# Auxiliar do painel em Docker (roda NO SERVIDOR, fora do container): faz o login OAuth dos MCPs com o opencode do host.
+# Instalar:
+#   mkdir -p ~/.config/systemd/user && cp opencode-panel-helper.service ~/.config/systemd/user/
+#   (ajuste os caminhos de node e do painel abaixo)
+#   systemctl --user daemon-reload && systemctl --user enable --now opencode-panel-helper
+#   sudo loginctl enable-linger $USER      # para continuar rodando apos logout/reboot
+[Unit]
+Description=opencode-panel helper (login MCP para o painel em Docker)
+
+[Service]
+ExecStart=/usr/bin/node /srv/docker/services/opencode-panel/src/panel/helper.js --config %h/.config/opencode
+Environment=PATH=%h/.opencode/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

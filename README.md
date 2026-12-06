@@ -295,6 +295,9 @@ Um **orquestrador** coordena em vez de executar: divide a tarefa, delega a subag
 Uso: `Tab` troca para o agente `orquestrador` → descreva o objetivo. Ele chama `explore` (mapear), `critico` (avaliar o plano), `executor` (implementar) e `reviewer` (revisar).
 Criar um novo: aba **Orquestradores** do painel (nome, “para que serve”, subagentes permitidos, instruções) ou um arquivo `agents/nome.md` com `mode: primary` e `permission.task` listando os subagentes permitidos (`"*": deny` bloqueia o resto).
 
+### Login de MCP pelo painel (ex.: Cloudflare)
+Na aba **MCP**, o botão **Login** gera o link de autorização. Passos: (1) abra o link e autorize; (2) o navegador mostra uma página de erro em `127.0.0.1:PORTA/callback?...` — é normal, pois o retorno vai para o computador onde o opencode roda; (3) copie o endereço completo dessa página e cole no painel; (4) **Concluir login**. Se o painel estiver aberto no mesmo computador do opencode, o retorno é automático. Com o painel em Docker, é preciso o **auxiliar** no host (`docker/opencode-panel-helper.service`), que roda `opencode mcp auth` e conversa com o painel por arquivos em `<config>/.panel-ipc/`.
+
 ### Painel em Docker (rede Tailscale)
 Em `docker/` há um `docker-compose.yml` pronto. Copie `docker/` para uma pasta do servidor, coloque `panel/` e `config/postura-critica.md` em `src/` (veja o `Dockerfile`), copie `.env.example` para `.env` e preencha `TAILSCALE_IP`, `PANEL_PASSWORD` (`openssl rand -base64 18`), `PANEL_ALLOWED_HOSTS` e `OPENCODE_CONFIG_DIR`; depois `docker compose up -d --build`. A porta é publicada **somente no IP do Tailscale**, com senha (HTTP Basic) e rootfs somente leitura. Variáveis do painel: `PANEL_BIND`, `PANEL_ALLOWED_HOSTS`, `PANEL_PASSWORD`, `PANEL_DOCKER=1`. Em container a aba Dependências não instala nada (instale no host).
 

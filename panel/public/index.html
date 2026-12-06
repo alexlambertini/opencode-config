@@ -135,8 +135,8 @@ async sec(){
 async mcp(){
   const L=await api('mcp');
   $('#main').innerHTML=`<div class="card"><h2>Servidores MCP</h2><p class="mu">MCPs dão ferramentas ao agente, mas <b>cada ferramenta ocupa tokens em toda mensagem</b>. Mantenha ligados só os que usa. Servidores em <b>Code Mode</b> expõem só <code>search()</code> e <code>execute()</code> (~1.000 tokens para uma API inteira).</p>
-  <table>${L.map(x=>`<tr><td><b>${esc(x.id)}</b> ${x.codemode?'<span class="tag ok">Code Mode</span>':''}<br><small>${esc(x.type)} · ${esc(x.url||(x.command||[]).join(' '))}</small></td><td>Ligado <label class="sw"><input type="checkbox" data-t="${esc(x.id)}" ${x.enabled?'checked':''}><span></span></label></td><td><button class="b s" data-x="${esc(x.id)}">Remover</button></td></tr>`).join('')||'<tr><td class="mu">Nenhum.</td></tr>'}</table>
-  <p class="mu" style="margin-top:10px">O <b>cloudflare</b> vem desligado: precisa de login na sua conta Cloudflare (rode <code>opencode mcp auth cloudflare</code> depois de ligar).</p></div>
+  <table>${L.map(x=>`<tr><td><b>${esc(x.id)}</b> ${x.codemode?'<span class="tag ok">Code Mode</span>':''}<br><small>${esc(x.type)} · ${esc(x.url||(x.command||[]).join(' '))}</small></td><td>Ligado <label class="sw"><input type="checkbox" data-t="${esc(x.id)}" ${x.enabled?'checked':''}><span></span></label></td><td>${x.oauth?`<button class="b" data-lg="${esc(x.id)}">Login</button> `:''}<button class="b s" data-x="${esc(x.id)}">Remover</button></td></tr>`).join('')||'<tr><td class="mu">Nenhum.</td></tr>'}</table>
+  <p class="mu" style="margin-top:10px">O <b>cloudflare</b> vem desligado: precisa de login na sua conta Cloudflare. Clique em <b>Login</b> para gerar o link.</p></div><div class="card hide" id="lg"></div>
   <div class="card"><h2>Adicionar servidor</h2><div class="row"><select id="mt" style="width:auto"><option value="remote">Remoto (URL)</option><option value="local">Local (comando)</option></select><input class="grow" id="mn" placeholder="nome (ex.: github)"><input class="grow" id="mv" placeholder="https://servidor/mcp"></div>
   <div class="row" style="margin-top:10px"><button class="b" id="ma">Adicionar</button><button class="b s" id="mc7">+ Context7 (docs)</button><button class="b s" id="mcf">+ Cloudflare (Code Mode)</button></div></div>`;
   const add=guard(async(b)=>{await api('mcp/save',{method:'POST',body:b});toast('Salvo. Reinicie o opencode (ou opencode reload).');render()});
@@ -145,7 +145,17 @@ async mcp(){
   $('#mcf').onclick=()=>add({id:'cloudflare',type:'remote',url:'https://mcp.cloudflare.com/mcp',enabled:false});
   $('#mt').onchange=e=>$('#mv').placeholder=e.target.value==='remote'?'https://servidor/mcp':'npx -y pacote-mcp';
   $('#main').onchange=guard(async e=>{if(e.target.dataset.t){await api('mcp/save',{method:'POST',body:{id:e.target.dataset.t,enabled:e.target.checked}});toast('Salvo')}});
-  $('#main').onclick=guard(async e=>{if(e.target.dataset.x&&confirm('Remover '+e.target.dataset.x+'?')){await api('mcp/delete',{method:'POST',body:{id:e.target.dataset.x}});render()}});
+  const showLogin=(id,r)=>{const c=$('#lg');c.classList.remove('hide');
+    const link=r.url?`<p><a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer" class="b" style="text-decoration:none;display:inline-block">1) Abrir login (${esc(id)})</a></p>
+      <p class="mu">2) Entre na sua conta e autorize. 3) O navegador vai mostrar uma <b>página de erro</b> em <code>127.0.0.1:${esc(r.port)}/callback?...</code> — isso é normal. <b>Copie o endereço completo</b> dessa página e cole abaixo.</p>
+      <div class="row"><input class="grow" id="lu" placeholder="http://127.0.0.1:${esc(r.port)}/callback?code=...&state=..."><button class="b" id="lf">4) Concluir login</button></div>`:'';
+    const st=r.status==='done'?'<p><span class="tag ok">Autenticado</span></p>':r.status==='error'?`<p><span class="tag er">Erro</span> <small>${esc(r.message||'')}</small></p>`:r.status==='expired'?'<p class="mu">O link expirou. Gere outro.</p>':'';
+    c.innerHTML=`<h2>Login: ${esc(id)}</h2>${st}${r.status==='done'?'':link}<small>Se você abriu o painel no mesmo computador do opencode, o retorno é automático e você pode pular os passos 2-4.</small>`;
+    const lf=$('#lf');if(lf)lf.onclick=guard(async()=>{lf.disabled=true;lf.textContent='Concluindo...';try{const r2=await api('mcp/login',{method:'POST',body:{id,action:'finish',url:$('#lu').value}});showLogin(id,r2);if(r2.status==='done')toast('Login concluído')}finally{lf.disabled=false}});
+    c.scrollIntoView({behavior:'smooth'})};
+  $('#main').onclick=guard(async e=>{const d=e.target.dataset;
+    if(d.x&&confirm('Remover '+d.x+'?')){await api('mcp/delete',{method:'POST',body:{id:d.x}});render()}
+    if(d.lg){e.target.disabled=true;e.target.textContent='Gerando...';try{const r=await api('mcp/login',{method:'POST',body:{id:d.lg,action:'start'}});showLogin(d.lg,r)}finally{e.target.disabled=false;e.target.textContent='Login'}}});
 },
 async deps(){
   const D=await api('deps');

@@ -39,6 +39,16 @@ const PRESETS = {
   custom: { name: 'Outro (compativel com OpenAI)', baseURL: '' },
 };
 
+const IPC_DIR = path.join(CFG, '.panel-ipc');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function loginCall(action, id, extra) { // local: chama direto; em Docker: pede ao auxiliar (helper.js) que roda no servidor, por arquivos
+  if (!IN_DOCKER) { const L = require('./login'); return action === 'start' ? L.startAndWait(id) : action === 'finish' ? L.finish(id, extra.url).catch(e => ({ ...L.status(id), status: 'error', message: e.message })) : L.status(id); }
+  fs.mkdirSync(IPC_DIR, { recursive: true }); const st = path.join(IPC_DIR, `login-${id}.state.json`), rq = path.join(IPC_DIR, `login-${id}.req.json`);
+  if (action === 'status') return readJSON(st, { status: 'none' });
+  const t0 = Date.now(); try { fs.unlinkSync(st); } catch { } fs.writeFileSync(rq, JSON.stringify({ action, ...extra }));
+  for (let i = 0; i < 120; i++) { await sleep(300); const s = readJSON(st, null); if (s && s.ts >= t0 && !fs.existsSync(rq) && (action === 'start' ? (s.url || s.status === 'error') : s.status !== 'waiting')) return s; }
+  try { fs.unlinkSync(rq); } catch { } return { status: 'error', message: 'O auxiliar do servidor nao respondeu. Ele precisa estar rodando no host (servico opencode-panel-helper).' };
+}
 const ok = (res, data, code = 200) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
 const fail = (res, code, msg) => ok(res, { error: msg }, code);
 const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -126,7 +136,7 @@ async function api(req, res, url) {
   if (p === '/api/permission' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); cfg.permission = b.permission || {}; saveCfg(cfg); return ok(res, { ok: true }); }
 
   // MCP
-  if (p === '/api/mcp' && m === 'GET') { const M = loadCfg().mcp || {}; return ok(res, Object.entries(M).map(([id, v]) => ({ id, type: v.type || (v.command ? 'local' : 'remote'), url: v.url, command: v.command, enabled: v.enabled !== false, codemode: /mcp\.cloudflare\.com/.test(v.url || '') }))); }
+  if (p === '/api/mcp' && m === 'GET') { const M = loadCfg().mcp || {}; return ok(res, Object.entries(M).map(([id, v]) => ({ id, type: v.type || (v.command ? 'local' : 'remote'), url: v.url, command: v.command, enabled: v.enabled !== false, oauth: (v.type || (v.command ? 'local' : 'remote')) === 'remote' && v.oauth !== false, codemode: /mcp\.cloudflare\.com/.test(v.url || '') }))); }
   if (p === '/api/mcp/save' && m === 'POST') {
     const b = await body(req); const id = slug(b.id); if (!id) return fail(res, 400, 'nome invalido'); const cfg = loadCfg(); cfg.mcp = cfg.mcp || {}; const cur = cfg.mcp[id] || {};
     if (b.type === 'remote') { if (!/^https?:\/\//.test(b.url || '')) return fail(res, 400, 'URL invalida'); cfg.mcp[id] = { ...cur, type: 'remote', url: b.url, enabled: b.enabled !== false }; }
@@ -144,6 +154,13 @@ async function api(req, res, url) {
     const n = String(b.next || ''); if (n.length < 8) return fail(res, 400, 'a nova senha precisa ter ao menos 8 caracteres');
     const salt = crypto.randomBytes(16); writeSafe(AUTH_FILE, JSON.stringify({ salt: salt.toString('hex'), hash: crypto.scryptSync(n, salt, 32).toString('hex') }), 0o600);
     return ok(res, { ok: true });
+  }
+
+  // login OAuth de MCP (link + colar endereco de retorno)
+  if (p === '/api/mcp/login' && (m === 'GET' || m === 'POST')) {
+    const b = m === 'POST' ? await body(req) : { id: q.get('id') }; const id = slug(b.id); const M = loadCfg().mcp || {};
+    if (!id || !M[id] || M[id].type === 'local' || M[id].oauth === false) return fail(res, 400, 'este servidor nao usa login OAuth');
+    return ok(res, await loginCall(m === 'GET' ? 'status' : b.action === 'finish' ? 'finish' : 'start', id, { url: b.url }));
   }
 
   // dependencias
