@@ -7,3 +7,5 @@ service.json
 .env.*
 node_modules/
 config/opencode.local.json
+keys/
+.panel-backups/

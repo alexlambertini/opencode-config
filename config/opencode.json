@@ -5,7 +5,8 @@
   "default_agent": "build",
   "instructions": [
     "memory.md",
-    ".opencode/memory/conventions.md"
+    ".opencode/memory/conventions.md",
+    "~/.config/opencode/postura-critica.md"
   ],
   "compaction": {
     "auto": true,

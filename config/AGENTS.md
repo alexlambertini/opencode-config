@@ -10,8 +10,11 @@
 - Rode so o teste afetado. Respostas curtas: sem preambulo, sem repetir o pedido nem o diff.
 - Detalhes: skill `economia-tokens`. Regras do projeto: skill `memory-md` e comandos `/mem`, `/mem-init`, `/mem-limpar`.
 
+## Postura
+Siga `postura-critica.md` (ja injetado): discorde com evidencia quando a ideia for ruim; use `@critico` antes de decisoes importantes.
+
 ## Agentes
-`build` (padrao, executa) · `plan` (planeja, somente leitura) · `reviewer` (revisa, sem editar e sem Bash) · `explore` (nativo, busca; somente leitura + git read-only) · `memory` (subagente barato que mantem o memory.md). Plan e Reviewer so podem delegar ao `explore`.
+`build` (padrao, executa) · `plan` (planeja, somente leitura) · `reviewer` (revisa, sem editar e sem Bash) · `explore` (nativo, busca; somente leitura + git read-only) · `critico` (revisor cetico, baseado em evidencias, pesquisa e discorda) · `memory` (subagente barato que mantem o memory.md). Plan e Reviewer so podem delegar ao `explore`.
 Fluxo recomendado: plan -> (usuario autoriza) -> build -> reviewer.
 
 ## memory.md (regras do projeto, raiz de cada projeto)

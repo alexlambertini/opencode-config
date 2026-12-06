@@ -69,11 +69,27 @@ say "Instalando em $CFG_DIR"
 run mkdir -p "$CFG_DIR"
 run cp -a "$SRC"/. "$CFG_DIR"/
 run chmod 600 "$CFG_DIR/opencode.json"
+if [ "$DRY" = 0 ] && [ "$CFG_DIR" != "$HOME/.config/opencode" ]; then
+  sed -i.tmp "s#~/.config/opencode/#$CFG_DIR/#g" "$CFG_DIR/opencode.json" && rm -f "$CFG_DIR/opencode.json.tmp"
+fi
+
+# 4b) painel local (opcional, precisa de Node >= 18) + comando opencode-panel
+if [ -d "$SRC/../panel" ]; then
+  run mkdir -p "$CFG_DIR/panel/defaults"
+  run cp -a "$SRC/../panel/." "$CFG_DIR/panel/"
+  run cp -a "$SRC/postura-critica.md" "$CFG_DIR/panel/defaults/postura-critica.md"
+  BIN="$HOME/.local/bin"; run mkdir -p "$BIN"
+  if [ "$DRY" = 0 ]; then
+    printf '#!/usr/bin/env bash\nexec node "%s/panel/server.js" --config "%s" "$@"\n' "$CFG_DIR" "$CFG_DIR" > "$BIN/opencode-panel"; chmod +x "$BIN/opencode-panel"
+  fi
+  command -v node >/dev/null 2>&1 || warn "Node.js nao encontrado: instale o Node >= 18 para usar o painel (opencode-panel)."
+  case ":$PATH:" in *":$BIN:"*) ;; *) warn "Adicione $BIN ao PATH para usar o comando opencode-panel." ;; esac
+fi
 
 # 5) verificacao
 if [ "$DRY" = 0 ] && command -v opencode >/dev/null 2>&1; then
   say "Agentes carregados:"
-  (cd "$HOME" && opencode debug agents 2>/dev/null) | grep -E '^    "id"' | sed 's/.*"id": //; s/[",]//g; s/^/   - /' || true
+  (cd "$HOME" && timeout 20 opencode debug agents 2>/dev/null) | grep -E '^    "id"' | sed 's/.*"id": //; s/[",]//g; s/^/   - /' || true
 fi
 
 cat <<MSG
@@ -81,6 +97,7 @@ cat <<MSG
 Pronto! Proximos passos:
   1. cd seu-projeto && opencode
   2. Rode /mem-init para criar o memory.md do projeto
-  3. Modelo padrao: opencode/big-pickle (gratuito). Para outros: /models  ou  opencode auth login
+  3. Painel de configuracao: opencode-panel  (abre em http://localhost:4000)
+  4. Modelo padrao: opencode/big-pickle (gratuito). Para outros: /models  ou  opencode auth login
 Manual completo: https://github.com/$REPO#readme
 MSG

@@ -21,7 +21,8 @@ Configuração pronta para o [opencode](https://opencode.ai) com **memória por 
 12. [Personalizar: criar agente, skill e comando](#12-personalizar-criar-agente-skill-e-comando)
 13. [Atualizar, restaurar e desinstalar](#13-atualizar-restaurar-e-desinstalar)
 14. [Solução de problemas](#14-solução-de-problemas)
-15. [Roadmap: painel local](#15-roadmap-painel-local)
+15. [Painel local (opencode-panel)](#15-painel-local-opencode-panel)
+16. [Postura crítica (discordar com evidências)](#16-postura-crítica-discordar-com-evidências)
 
 ---
 
@@ -35,9 +36,10 @@ curl -fsSL https://raw.githubusercontent.com/alexlambertini/opencode-config/main
 
 O instalador:
 1. instala o opencode (instalador oficial), se ainda não existir;
-2. **faz backup** da sua config atual em `~/.config/opencode.bak-AAAAMMDD-HHMMSS`;
-3. copia os arquivos deste pacote para `~/.config/opencode/` (não apaga nada seu);
-4. lista os agentes carregados para você conferir.
+2. instala o painel local (precisa de Node ≥ 18) e o comando `opencode-panel`;
+3. **faz backup** da sua config atual em `~/.config/opencode.bak-AAAAMMDD-HHMMSS`;
+4. copia os arquivos deste pacote para `~/.config/opencode/` (não apaga nada seu);
+5. lista os agentes carregados para você conferir.
 
 Opções:
 
@@ -73,12 +75,15 @@ config/
 ├── AGENTS.md              # instruções globais (idioma, regras, economia de tokens)
 ├── cli.json               # aparência do terminal
 ├── prompts/               # prompts dos agentes build / plan / reviewer
+├── postura-critica.md     # regras para discordar com evidências (editável)
 ├── agents/memory.md       # subagente que mantém o memory.md
+├── agents/critico.md      # subagente revisor cético, com pesquisa
 ├── skills/
 │   ├── memory-md/         # como gravar/consolidar regras
 │   └── economia-tokens/   # boas práticas para gastar menos
 ├── command/               # /mem  /mem-init  /mem-limpar
 └── memory-template/       # modelo da pasta .opencode/memory/ (avançado)
+panel/                     # painel web local (Node, sem dependências)
 ```
 
 ## 4. Memória do projeto (`memory.md`)
@@ -116,6 +121,7 @@ Fica na **raiz de cada projeto** e é carregado em toda sessão (via `instructio
 | `reviewer` | subagente | revisão independente da mudança | sem edição e sem Bash |
 | `explore` | nativo | busca rápida no código | somente leitura |
 | `memory` | subagente | mantém o `memory.md` barato e rápido | sem Bash |
+| `critico` | subagente | revisor cético: discorda com evidências, pesquisa, compara alternativas | sem edição e sem Bash |
 
 Chamar um subagente: `@reviewer revise a mudança` ou `@memory consolide o memory.md`.
 
@@ -246,13 +252,40 @@ Instruções passo a passo…
 | contexto enchendo | `/compact` ou nova sessão; veja a seção 11 |
 | quero começar do zero | `./uninstall.sh` |
 
-## 15. Roadmap: painel local
+## 15. Painel local (opencode-panel)
 
-Planejado: painel web local (`opencode-panel`) para editar tudo sem abrir arquivo:
-- editor de `opencode.json`, agentes, skills e comandos com formulários e validação;
-- **modo “Obsidian”**: cofre de notas em Markdown (`memory.md`, `.opencode/memory/`), com `[[links]]`, backlinks, busca e grafo;
-- assistente para criar agentes/skills/comandos com ajuda da IA;
-- troca de modelo, permissões e MCP por interface;
-- backup e restauração com um clique.
+Interface web para configurar tudo sem editar arquivo. Roda **só no seu computador** (`localhost`).
 
-Acompanhe e sugira nas *Issues* do repositório.
+```bash
+cd meu-projeto
+opencode-panel            # abre em http://localhost:4000
+# opções: --port 4001  --project /caminho/do/projeto  --config ~/.config/opencode
+```
+
+Requer Node ≥ 18. Se o comando não for encontrado, adicione `~/.local/bin` ao PATH ou rode `node ~/.config/opencode/panel/server.js`.
+
+| Aba | O que faz |
+|---|---|
+| **Modelos** | Escolha o serviço (OpenRouter, OpenAI, Groq, DeepSeek, Together, Mistral, Ollama, LM Studio ou outro), cole a **API key**, clique em *Buscar modelos*, marque os que quer e salve. Define o modelo padrão e liga **Pensa** por modelo. |
+| **Agentes · Skills · Comandos** | Edita os arquivos e **cria novos** só preenchendo nome, “para que serve” e instruções. |
+| **Cofre (notas)** | Estilo Obsidian: `memory.md`, `.opencode/memory/` e `notes/` com `[[links]]`, backlinks, busca e grafo. |
+| **Postura crítica** | Liga/desliga e edita as regras de discordar com evidências (seção 16). |
+
+**Sobre a API key:** fica em `~/.config/opencode/keys/<serviço>.key` (permissão 600) e o `opencode.json` só guarda a referência `{file:./keys/...}`. Nunca vai para o git (o `.gitignore` bloqueia `keys/`).
+
+**Sobre “Pensa”:** marca que o modelo devolve raciocínio (campo `reasoningField`), para o opencode reconhecê-lo. O **nível de esforço** você troca dentro do opencode com `/thinking`. “Mostrar pensamento” só decide se o raciocínio aparece no terminal. A coluna é sugerida pelo nome do modelo (ex.: `r1`, `o3`, `reasoner`); ajuste se souber.
+
+Segurança do painel: só aceita `localhost`, exige um token por sessão e faz backup em `.panel-backups/` antes de qualquer alteração. Depois de mudar modelos, reinicie o opencode (ou use `opencode reload`).
+
+## 16. Postura crítica (discordar com evidências)
+
+O arquivo `postura-critica.md` é carregado em toda sessão e instrui o agente a:
+- **discordar** quando a ideia ou o plano for ruim, antes de executar;
+- exigir **evidência** (código, saída de comando, documentação oficial com URL e versão) e marcar **Suposição** quando não tiver;
+- **pesquisar** em fonte oficial quando não tiver certeza;
+- seguir o formato *Problema → Evidência → Impacto → Alternativa* e comparar opções com trade-offs;
+- **não ceder a pressão** sem argumento novo, e **não discordar por esporte**.
+
+Para uma revisão profunda antes de uma decisão importante: `@critico revise este plano: ...` (veredito APROVAR / COM RESSALVAS / REPROVAR).
+
+Mudar: pela aba **Postura crítica** do painel (liga/desliga, edita, restaura o padrão) ou editando `~/.config/opencode/postura-critica.md`. Para desligar sem o painel, remova a linha dele de `instructions` no `opencode.json`.

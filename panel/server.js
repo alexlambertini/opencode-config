@@ -1,0 +1,163 @@
+#!/usr/bin/env node
+// opencode-panel: painel local para configurar o opencode. Sem dependencias (Node >= 18).
+// Uso: node panel/server.js [--port 4000] [--config ~/.config/opencode] [--project .]
+'use strict';
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os'), crypto = require('crypto');
+
+const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : d; };
+const PORT = +arg('port', process.env.PANEL_PORT || 4000);
+const CFG = path.resolve((arg('config', process.env.OPENCODE_CONFIG_DIR || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode'))).replace(/^~/, os.homedir()));
+let PROJECT = path.resolve(arg('project', process.cwd()));
+const TOKEN = crypto.randomBytes(16).toString('hex'); // protege contra paginas de terceiros chamando a API local
+const PUB = path.join(__dirname, 'public');
+const CFG_FILE = path.join(CFG, 'opencode.json');
+const KEYS = path.join(CFG, 'keys');
+const CLI_FILE = path.join(CFG, 'cli.json');
+
+const PRESETS = {
+  openrouter: { name: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1' },
+  openai: { name: 'OpenAI', baseURL: 'https://api.openai.com/v1' },
+  groq: { name: 'Groq', baseURL: 'https://api.groq.com/openai/v1' },
+  deepseek: { name: 'DeepSeek', baseURL: 'https://api.deepseek.com/v1' },
+  together: { name: 'Together AI', baseURL: 'https://api.together.xyz/v1' },
+  mistral: { name: 'Mistral', baseURL: 'https://api.mistral.ai/v1' },
+  ollama: { name: 'Ollama (local)', baseURL: 'http://localhost:11434/v1', noKey: true },
+  lmstudio: { name: 'LM Studio (local)', baseURL: 'http://localhost:1234/v1', noKey: true },
+  custom: { name: 'Outro (compativel com OpenAI)', baseURL: '' },
+};
+
+const ok = (res, data, code = 200) => { res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+const fail = (res, code, msg) => ok(res, { error: msg }, code);
+const readJSON = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
+const body = req => new Promise((r, j) => { let b = ''; req.on('data', c => { b += c; if (b.length > 5e6) req.destroy(); }); req.on('end', () => { try { r(b ? JSON.parse(b) : {}); } catch (e) { j(e); } }); });
+const slug = s => String(s || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
+
+function backup(f) { if (fs.existsSync(f)) { const d = path.join(CFG, '.panel-backups'); fs.mkdirSync(d, { recursive: true }); fs.copyFileSync(f, path.join(d, path.basename(f) + '.' + new Date().toISOString().replace(/[:.]/g, '-'))); } }
+function writeSafe(f, data, mode) { fs.mkdirSync(path.dirname(f), { recursive: true }); backup(f); fs.writeFileSync(f, data, mode ? { mode } : undefined); }
+const saveCfg = c => writeSafe(CFG_FILE, JSON.stringify(c, null, 2) + '\n', 0o600);
+const loadCfg = () => readJSON(CFG_FILE, { $schema: 'https://opencode.ai/config.json' });
+
+// ---- arquivos editaveis (restritos a pastas conhecidas) ----
+const KINDS = { agents: 'agents', skills: 'skills', command: 'command', prompts: 'prompts' };
+function within(base, p) { const r = path.resolve(base, p); if (r !== base && !r.startsWith(base + path.sep)) throw new Error('caminho fora da pasta permitida'); return r; }
+function listFiles(dir, ext = ['.md']) { const out = []; (function w(d) { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch { return; } for (const e of es) { if (e.name.startsWith('.') || e.name === 'node_modules') continue; const p = path.join(d, e.name); e.isDirectory() ? w(p) : ext.includes(path.extname(e.name)) && out.push(path.relative(dir, p)); } })(dir); return out.sort(); }
+function resolveFile(scope, rel) {
+  const base = scope === 'project' ? PROJECT : scope === 'global' ? CFG : null; if (!base) throw new Error('escopo invalido');
+  const p = within(base, rel); if (path.extname(p) !== '.md' && path.basename(p) !== 'opencode.json') throw new Error('so .md'); return p;
+}
+
+// ---- cofre (vault) ----
+function vaultFiles() {
+  const files = [];
+  if (fs.existsSync(path.join(PROJECT, 'memory.md'))) files.push('memory.md');
+  for (const f of listFiles(path.join(PROJECT, '.opencode', 'memory'))) files.push('.opencode/memory/' + f);
+  for (const f of listFiles(path.join(PROJECT, 'notes'))) files.push('notes/' + f);
+  return files;
+}
+function vaultGraph() {
+  const files = vaultFiles(), names = new Map(files.map(f => [path.basename(f, '.md').toLowerCase(), f]));
+  const nodes = files.map(f => ({ id: f, label: path.basename(f, '.md') })), edges = [];
+  for (const f of files) {
+    const t = fs.readFileSync(path.join(PROJECT, f), 'utf8');
+    for (const m of t.matchAll(/\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]/g)) { const to = names.get(m[1].trim().toLowerCase()); edges.push({ from: f, to: to || null, missing: to ? undefined : m[1].trim() }); }
+  }
+  return { nodes, edges };
+}
+
+// ---- providers ----
+function providerView(cfg) {
+  const out = [], P = { ...(cfg.provider || {}), ...(cfg.providers || {}) };
+  for (const [id, p] of Object.entries(P)) {
+    const o = p.settings || p.options || {}, key = o.apiKey || '';
+    out.push({ id, name: p.name || id, baseURL: o.baseURL, hasKey: !!key && (key.startsWith('{') ? fs.existsSync(path.join(KEYS, id + '.key')) : true),
+      models: Object.entries(p.models || {}).map(([mid, m]) => ({ id: mid, name: m.name || mid, reasoning: !!(m.compatibility && m.compatibility.reasoningField), context: m.limit && m.limit.context, output: m.limit && m.limit.output })) });
+  }
+  return out;
+}
+const getProv = (cfg, id) => (cfg.providers && cfg.providers[id]) || null;
+function setReasoning(m, v, baseURL) { m.compatibility = m.compatibility || {}; if (v) m.compatibility.reasoningField = /openrouter/i.test(baseURL || '') ? 'reasoning' : 'reasoning_content'; else delete m.compatibility.reasoningField; if (!Object.keys(m.compatibility).length) delete m.compatibility; }
+async function fetchModels(baseURL, key) {
+  const r = await fetch(baseURL.replace(/\/+$/, '') + '/models', { headers: key ? { authorization: 'Bearer ' + key } : {}, signal: AbortSignal.timeout(15000) });
+  if (r.status === 401 || r.status === 403) throw new Error('Chave recusada (HTTP ' + r.status + ')');
+  if (!r.ok) throw new Error('Servidor respondeu HTTP ' + r.status);
+  const j = await r.json(); const list = Array.isArray(j) ? j : j.data || j.models || [];
+  return list.map(m => ({ id: m.id || m.name, name: m.name || m.id, context: m.context_length || m.context_window })).filter(m => m.id).slice(0, 500);
+}
+const guessReasoning = id => /(^|[\/\-_:])(o1|o3|o4|r1|reason|thinking|qwq|gpt-5|deepseek-reasoner|magistral)/i.test(id);
+
+async function api(req, res, url) {
+  const m = req.method, p = url.pathname, q = url.searchParams;
+  if (p === '/api/state') return ok(res, { config: CFG, project: PROJECT, configFile: CFG_FILE, exists: fs.existsSync(CFG_FILE), presets: PRESETS,
+    model: loadCfg().model || null, providers: providerView(loadCfg()), thinkingDisplay: (readJSON(CLI_FILE, {}).session || {}).thinking || 'hide', permission: loadCfg().permission || {} });
+  if (p === '/api/project' && m === 'POST') { const b = await body(req); const d = path.resolve(String(b.path || '').replace(/^~/, os.homedir())); if (!fs.existsSync(d) || !fs.statSync(d).isDirectory()) return fail(res, 400, 'pasta nao existe'); PROJECT = d; return ok(res, { project: PROJECT }); }
+
+  // modelos / provedores
+  if (p === '/api/provider/discover' && m === 'POST') {
+    const b = await body(req); const preset = PRESETS[b.preset] || {}; const baseURL = b.baseURL || preset.baseURL; if (!baseURL) return fail(res, 400, 'informe a URL base');
+    try { const models = (await fetchModels(baseURL, b.apiKey)).map(x => ({ ...x, reasoning: guessReasoning(x.id) })); return ok(res, { baseURL, models }); } catch (e) { return fail(res, 502, 'Nao consegui conectar: ' + e.message); }
+  }
+  if (p === '/api/provider/save' && m === 'POST') {
+    const b = await body(req); const id = slug(b.id || b.preset || b.name); if (!id) return fail(res, 400, 'id invalido');
+    const baseURL = b.baseURL || (PRESETS[b.preset] || {}).baseURL; if (!baseURL) return fail(res, 400, 'URL base obrigatoria');
+    const cfg = loadCfg(); cfg.providers = cfg.providers || {}; const old = cfg.providers[id] || (cfg.provider && cfg.provider[id] && {}) || {};
+    const prov = { package: 'aisdk:@ai-sdk/openai-compatible', name: b.name || (PRESETS[b.preset] || {}).name || id, settings: { baseURL }, models: old.models || {} };
+    if (b.apiKey) { fs.mkdirSync(KEYS, { recursive: true, mode: 0o700 }); backup(path.join(KEYS, id + '.key')); fs.writeFileSync(path.join(KEYS, id + '.key'), b.apiKey.trim(), { mode: 0o600 }); prov.settings.apiKey = '{file:./keys/' + id + '.key}'; }
+    else if (old.settings && old.settings.apiKey) prov.settings.apiKey = old.settings.apiKey;
+    for (const mo of b.models || []) { const cur = prov.models[mo.id] || {}; const nm = { ...cur, name: mo.name || mo.id, capabilities: cur.capabilities || { tools: true, input: ['text'], output: ['text'] }, limit: cur.limit || { context: +mo.context || 128000, output: +mo.output || 8192 } }; setReasoning(nm, !!mo.reasoning, baseURL); prov.models[mo.id] = nm; }
+    cfg.providers[id] = prov; if (cfg.provider) delete cfg.provider[id]; saveCfg(cfg); return ok(res, { ok: true, id });
+  }
+  if (p === '/api/provider/delete' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); if (cfg.provider) delete cfg.provider[b.id]; if (cfg.providers) delete cfg.providers[b.id]; saveCfg(cfg); try { fs.unlinkSync(path.join(KEYS, slug(b.id) + '.key')); } catch { } return ok(res, { ok: true }); }
+  if (p === '/api/model/reasoning' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); const pv = getProv(cfg, b.provider), mo = pv && pv.models && pv.models[b.model]; if (!mo) return fail(res, 404, 'modelo nao encontrado (conexoes antigas: salve de novo pelo painel)'); setReasoning(mo, !!b.value, (pv.settings || {}).baseURL); saveCfg(cfg); return ok(res, { ok: true }); }
+  if (p === '/api/model/default' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); cfg.model = b.value; if (b.small) cfg.small_model = b.value; saveCfg(cfg); return ok(res, { ok: true }); }
+  if (p === '/api/thinking-display' && m === 'POST') { const b = await body(req); const c = readJSON(CLI_FILE, { $schema: 'https://opencode.ai/v2/cli.json' }); c.session = { ...(c.session || {}), thinking: b.value === 'show' ? 'show' : 'hide' }; writeSafe(CLI_FILE, JSON.stringify(c, null, 2) + '\n'); return ok(res, { ok: true }); }
+  if (p === '/api/permission' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); cfg.permission = b.permission || {}; saveCfg(cfg); return ok(res, { ok: true }); }
+
+  // postura critica
+  if (p === '/api/posture' && m === 'GET') { const f = path.join(CFG, 'postura-critica.md'); const ins = loadCfg().instructions || []; return ok(res, { enabled: ins.some(x => /postura-critica\.md$/.test(x)), content: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '' }); }
+  if (p === '/api/posture' && m === 'POST') {
+    const b = await body(req); const f = path.join(CFG, 'postura-critica.md');
+    if (b.restore) { const d = [path.join(__dirname, 'defaults', 'postura-critica.md'), path.join(__dirname, '..', 'config', 'postura-critica.md')].find(x => fs.existsSync(x)); if (!d) return fail(res, 404, 'padrao nao encontrado (rode o painel a partir do repositorio clonado)'); writeSafe(f, fs.readFileSync(d, 'utf8')); }
+    else if (typeof b.content === 'string') writeSafe(f, b.content);
+    if (typeof b.enabled === 'boolean') { const cfg = loadCfg(); let ins = (cfg.instructions || []).filter(x => !/postura-critica\.md$/.test(x)); if (b.enabled) ins.push(f); cfg.instructions = ins; saveCfg(cfg); }
+    return ok(res, { ok: true });
+  }
+
+  // arquivos de config
+  if (p === '/api/files' && m === 'GET') { const o = {}; for (const k of Object.keys(KINDS)) o[k] = listFiles(path.join(CFG, KINDS[k])); o.root = ['AGENTS.md', 'postura-critica.md'].filter(f => fs.existsSync(path.join(CFG, f))); return ok(res, o); }
+  if (p === '/api/file' && m === 'GET') { try { const f = resolveFile(q.get('scope'), q.get('path')); return ok(res, { content: fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '' }); } catch (e) { return fail(res, 400, e.message); } }
+  if (p === '/api/file' && m === 'PUT') { try { const b = await body(req); const f = resolveFile(b.scope, b.path); writeSafe(f, String(b.content ?? '')); return ok(res, { ok: true }); } catch (e) { return fail(res, 400, e.message); } }
+  if (p === '/api/file' && m === 'DELETE') { try { const f = resolveFile(q.get('scope'), q.get('path')); backup(f); fs.unlinkSync(f); return ok(res, { ok: true }); } catch (e) { return fail(res, 400, e.message); } }
+  if (p === '/api/new' && m === 'POST') { // cria agente/skill/comando a partir de um modelo
+    const b = await body(req); const n = slug(b.name); if (!n) return fail(res, 400, 'nome invalido'); const d = String(b.description || '').replace(/\n/g, ' ');
+    let rel, txt;
+    if (b.kind === 'agents') { rel = `agents/${n}.md`; txt = `---\ndescription: ${d}\nmode: subagent\ntemperature: ${b.temperature ?? 0.2}\npermission:\n  bash: ${b.bash || 'deny'}\n---\n${b.instructions || 'Responda em portugues do Brasil, de forma direta.'}\n`; }
+    else if (b.kind === 'command') { rel = `command/${n}.md`; txt = `---\ndescription: ${d}\nagent: ${b.agent || 'build'}\n---\n${b.instructions || 'Descreva aqui o que o comando faz. Argumentos: $ARGUMENTS'}\n`; }
+    else if (b.kind === 'skills') { rel = `skills/${n}/SKILL.md`; txt = `---\nname: ${n}\ndescription: ${d}\n---\n${b.instructions || 'Instrucoes passo a passo.'}\n`; }
+    else return fail(res, 400, 'tipo invalido');
+    const f = within(CFG, rel); if (fs.existsSync(f)) return fail(res, 409, 'ja existe: ' + rel); writeSafe(f, txt); return ok(res, { ok: true, path: rel });
+  }
+
+  // cofre
+  if (p === '/api/vault' && m === 'GET') return ok(res, { files: vaultFiles(), project: PROJECT });
+  if (p === '/api/vault/graph') return ok(res, vaultGraph());
+  if (p === '/api/vault/search') { const t = (q.get('q') || '').toLowerCase(); if (!t) return ok(res, []); const hits = []; for (const f of vaultFiles()) { const lines = fs.readFileSync(path.join(PROJECT, f), 'utf8').split('\n'); lines.forEach((l, i) => l.toLowerCase().includes(t) && hits.length < 100 && hits.push({ file: f, line: i + 1, text: l.trim().slice(0, 200) })); } return ok(res, hits); }
+  if (p === '/api/vault/backlinks') { const name = path.basename(q.get('path') || '', '.md').toLowerCase(); return ok(res, vaultGraph().edges.filter(e => e.to && path.basename(e.to, '.md').toLowerCase() === name).map(e => e.from)); }
+  return fail(res, 404, 'rota desconhecida');
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://x'); const host = (req.headers.host || '').split(':')[0];
+    if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return fail(res, 403, 'host invalido'); // anti DNS-rebinding
+    if (url.pathname.startsWith('/api/')) {
+      if (req.headers['x-panel-token'] !== TOKEN) return fail(res, 401, 'token invalido: abra o link impresso no terminal');
+      const origin = req.headers.origin; if (origin && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return fail(res, 403, 'origem invalida');
+      return await api(req, res, url);
+    }
+    let f = url.pathname === '/' ? 'index.html' : url.pathname.slice(1); const full = within(PUB, f);
+    if (!fs.existsSync(full)) return fail(res, 404, 'nao encontrado');
+    let data = fs.readFileSync(full); if (f === 'index.html') data = Buffer.from(data.toString().replace('__TOKEN__', TOKEN));
+    res.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html; charset=utf-8' : 'text/plain', 'cache-control': 'no-store' }); res.end(data);
+  } catch (e) { fail(res, 500, e.message); }
+});
+server.listen(PORT, '127.0.0.1', () => { console.log(`\nopencode-panel rodando.\n  Config : ${CFG}\n  Projeto: ${PROJECT}\n  Abra   : http://localhost:${PORT}/\n(somente local; Ctrl+C para sair)\n`); });
