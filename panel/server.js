@@ -22,6 +22,10 @@ const safeEq = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return 
 const CFG_FILE = path.join(CFG, 'opencode.json');
 const KEYS = path.join(CFG, 'keys');
 const CLI_FILE = path.join(CFG, 'cli.json');
+const AUTH_FILE = path.join(CFG, 'panel-auth.json'); // senha trocada pelo painel (hash scrypt); tem prioridade sobre PANEL_PASSWORD
+const loadAuth = () => { try { return JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8')); } catch { return null; } };
+const authRequired = () => !!(loadAuth() || PASSWORD);
+const checkPw = given => { const a = loadAuth(); if (a) { const h = crypto.scryptSync(String(given), Buffer.from(a.salt, 'hex'), 32).toString('hex'); return safeEq(h, a.hash); } if (PASSWORD) return safeEq(String(given), PASSWORD); return true; };
 
 const PRESETS = {
   openrouter: { name: 'OpenRouter', baseURL: 'https://openrouter.ai/api/v1' },
@@ -133,7 +137,22 @@ async function api(req, res, url) {
   }
   if (p === '/api/mcp/delete' && m === 'POST') { const b = await body(req); const cfg = loadCfg(); if (cfg.mcp) delete cfg.mcp[b.id]; saveCfg(cfg); return ok(res, { ok: true }); }
 
+  // senha do painel
+  if (p === '/api/password' && m === 'GET') return ok(res, { protected: authRequired(), source: loadAuth() ? 'painel' : PASSWORD ? 'variavel de ambiente' : 'nenhuma' });
+  if (p === '/api/password' && m === 'POST') {
+    const b = await body(req); if (authRequired() && !checkPw(b.current || '')) return fail(res, 403, 'senha atual incorreta');
+    const n = String(b.next || ''); if (n.length < 8) return fail(res, 400, 'a nova senha precisa ter ao menos 8 caracteres');
+    const salt = crypto.randomBytes(16); writeSafe(AUTH_FILE, JSON.stringify({ salt: salt.toString('hex'), hash: crypto.scryptSync(n, salt, 32).toString('hex') }), 0o600);
+    return ok(res, { ok: true });
+  }
+
   // dependencias
+  if (p === '/api/deps' && m === 'GET' && IN_DOCKER) { // em container o opencode roda no host: mostra a integracao pela config montada
+    const ok1 = fs.existsSync(CFG_FILE); let agents = 0, skills = 0; try { agents = listFiles(path.join(CFG, 'agents')).length; skills = fs.readdirSync(path.join(CFG, 'skills')).length; } catch { }
+    return ok(res, { platform: 'docker', note: 'O painel roda em container. O opencode fica instalado no servidor (host); instale ou atualize por la. Aqui voce ve a integracao pela configuracao compartilhada.',
+      items: [{ id: 'node', label: 'Node.js (painel, no container)', found: true, version: process.version },
+        { id: 'config', label: 'opencode integrado (config do servidor montada)', found: ok1, path: CFG_FILE, version: ok1 ? agents + ' agentes, ' + skills + ' skills' : null }] });
+  }
   if (p === '/api/deps' && m === 'GET') {
     const has = c => { const r = spawnSync(IS_WIN ? 'where' : 'which', [c], { encoding: 'utf8' }); return r.status === 0 ? r.stdout.split(/\r?\n/)[0].trim() : null; };
     const ver = (c, a = ['--version']) => { const r = spawnSync(c, a, { encoding: 'utf8', shell: IS_WIN }); return r.status === 0 ? (r.stdout || '').trim().split('\n')[0] : null; };
@@ -193,9 +212,9 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://x'); const host = hostOnly(req.headers.host);
     if (!ALLOWED.includes(host)) return fail(res, 403, 'host invalido'); // anti DNS-rebinding
-    if (PASSWORD) { // senha (HTTP Basic) obrigatoria no modo rede
+    if (authRequired()) { // senha (HTTP Basic) obrigatoria quando configurada
       const m = /^Basic (.+)$/.exec(req.headers.authorization || ''); const given = m ? Buffer.from(m[1], 'base64').toString().split(':').slice(1).join(':') : '';
-      if (!safeEq(given, PASSWORD)) { res.writeHead(401, { 'www-authenticate': 'Basic realm="opencode-panel"' }); return res.end('Senha necessaria'); }
+      if (!checkPw(given)) { res.writeHead(401, { 'www-authenticate': 'Basic realm="opencode-panel"' }); return res.end('Senha necessaria'); }
     }
     if (url.pathname.startsWith('/api/')) {
       if (req.headers['x-panel-token'] !== TOKEN) return fail(res, 401, 'token invalido: abra o link impresso no terminal');

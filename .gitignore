@@ -10,3 +10,4 @@ config/opencode.local.json
 keys/
 .panel-backups/
 docker/.env
+panel-auth.json
