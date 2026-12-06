@@ -290,6 +290,20 @@ Requer Node ≥ 18. Atalhos: no Windows, o instalador cria o atalho **opencode-p
 
 Segurança do painel: só aceita `localhost`, exige um token por sessão e faz backup em `.panel-backups/` antes de qualquer alteração. Depois de mudar modelos, reinicie o opencode (ou use `opencode reload`).
 
+### Cofre de notas (a memória do projeto)
+O **Cofre** é um bloco de notas em Markdown (estilo Obsidian) do projeto escolhido no topo da aba. Ele é também a **memória do agente**: ver e editar num só lugar o que o agente lembra, e escrever notas suas ligadas entre si.
+
+| Arquivo/pasta | Quem lê | Para quê |
+|---|---|---|
+| `memory.md` (raiz do projeto) | o agente, **sempre**, no início da sessão | regras obrigatórias; o agente grava aqui quando você diz “sempre/nunca…” |
+| `.opencode/memory/conventions.md` | o agente, sempre | convenções do projeto |
+| `.opencode/memory/` (`architecture.md`, `known-issues.md`, `decisions/`, `tasks/`) | o agente, **só quando a tarefa pede** | memória avançada |
+| `notes/` | **você** (o agente só lê se você pedir: “leia notes/x.md”) | notas livres criadas no painel |
+
+Como usar: (1) confira a pasta do projeto e clique em *Trocar*; (2) clique numa nota, edite e *Salvar*; (3) `[[nome-da-nota]]` liga notas, e a nota ligada mostra **Referenciada por** (backlinks); (4) a busca procura em todas as notas (Enter); (5) o **grafo** mostra cada nota como um ponto e cada link como uma linha (vermelho tracejado = a nota ainda não existe; clique num ponto para abrir). Dica: mantenha o `memory.md` com ~150 linhas e leve detalhes para notas. Com o painel em Docker, só a pasta montada em `/projects` aparece.
+
+Cada aba do painel traz uma caixa **ℹ️** no topo explicando o que é, para que serve e como usar (dá para recolher; o painel lembra sua escolha).
+
 ### Orquestradores
 Um **orquestrador** coordena em vez de executar: divide a tarefa, delega a subagentes (cada um com papel e permissões próprios), confere os retornos e entrega um resumo. Use em tarefas **grandes e com partes independentes**; em tarefas pequenas use o `build` (orquestrar gasta mais tokens, pois cada subagente tem seu próprio contexto).
 Uso: `Tab` troca para o agente `orquestrador` → descreva o objetivo. Ele chama `explore` (mapear), `critico` (avaliar o plano), `executor` (implementar) e `reviewer` (revisar).
